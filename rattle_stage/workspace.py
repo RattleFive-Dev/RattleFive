@@ -1,0 +1,156 @@
+"""Turn a published crate into a Bazel module that Rattle can check (rung R1: safe as written).
+
+The crate's own `.rs` files go in unchanged, as Rattle's Rust dialect. Every build file is written
+here: nothing from the crate's Cargo or build setup is used, and the BUILD file never carries
+`proved = False`, `unproved` or `axioms`, so a passing build is a real verdict.
+
+Formats follow rattle/docs/GUIDE.md, rattle/tests/dialect/README.md, rattle/tests/outside and
+rattle/bazel/rules.bzl at Rattle's first release.
+"""
+import hashlib
+import json
+import posixpath
+import re
+import tomllib
+
+from scanner.scan import read_archive
+
+EDITIONS = {"2015", "2018", "2021", "2024"}
+INCLUDE_STR_RE = re.compile(r"include_str!\s*\(\s*\"([^\"]+)\"\s*\)")
+INCLUDE_BYTES_RE = re.compile(r"include_bytes!\s*\(")
+FORBIDDEN_IN_BUILD = ("proved", "unproved", "axioms")
+
+
+class NotPortable(Exception):
+    """The crate can't be set up for R1; the message says why."""
+
+
+def bazel_name(crate):
+    name = re.sub(r"[^A-Za-z0-9_]", "_", crate)
+    return name if not name[0].isdigit() else "c_" + name
+
+
+def default_features(manifest, optional_deps):
+    """Resolve `default` to plain feature names, dropping any that turn on an optional dependency,
+    since R1 builds the crate with no dependencies at all."""
+    table = manifest.get("features", {}) if isinstance(manifest.get("features"), dict) else {}
+    out, todo, seen = [], list(table.get("default", [])), set()
+    while todo:
+        f = todo.pop(0)
+        if f in seen:
+            continue
+        seen.add(f)
+        if f.startswith("dep:") or "/" in f or f in optional_deps:
+            continue  # needs a dependency
+        if f not in table:
+            continue  # an implicit feature of an optional dependency
+        if any(x.startswith("dep:") or "/" in x or x in optional_deps for x in table[f]):
+            continue  # this feature pulls in a dependency
+        out.append(f)
+        todo.extend(table[f])
+    return sorted(out)
+
+
+def _starlark_list(items):
+    return "[" + ", ".join(json.dumps(i) for i in items) + "]"
+
+
+def build_module(crate_archive, crate, version, layout="inside", rattle_path="/opt/rattle-src/rattle"):
+    """Return ({path: bytes}, info) that check the crate at R1.
+
+    layout "inside": a package to place in Rattle's own workspace (the way Rattle's examples build), checked
+    as //r5job:TARGET. layout "outside": a Bazel module of its own that names Rattle with local_path_override.
+    """
+    if layout not in ("inside", "outside"):
+        raise ValueError(layout)
+    rules = "//bazel:rules.bzl" if layout == "inside" else "@rattle//bazel:rules.bzl"
+    std = "//library/std" if layout == "inside" else "@rattle//library/std"
+    files, _ = read_archive(crate_archive)
+    try:
+        manifest = tomllib.loads(files["Cargo.toml"].decode("utf-8"))
+    except (KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        raise NotPortable("no readable Cargo.toml") from None
+
+    pkg = manifest.get("package", {})
+    edition = str(pkg.get("edition", "2015"))
+    if edition not in EDITIONS:
+        raise NotPortable(f"edition {edition} is not one Rattle accepts")
+
+    lib = manifest.get("lib", {}) if isinstance(manifest.get("lib"), dict) else {}
+    if lib.get("proc-macro") or lib.get("proc_macro"):
+        raise NotPortable("proc-macro crates can't be built: Rattle has no procedural macros")
+    root = posixpath.normpath(lib.get("path", "src/lib.rs"))
+    if root not in files:
+        raise NotPortable(f"no library root at {root}")
+    if not root.startswith("src/"):
+        raise NotPortable(f"library root {root} is outside src/")
+
+    deps = manifest.get("dependencies", {}) if isinstance(manifest.get("dependencies"), dict) else {}
+    required = [n for n, s in deps.items() if not (isinstance(s, dict) and s.get("optional"))]
+    if required:
+        raise NotPortable(f"has required dependencies: {', '.join(sorted(required))}")
+    optional = {n for n, s in deps.items() if isinstance(s, dict) and s.get("optional")}
+
+    out = {}
+    extra_srcs = []
+    for path, blob in files.items():
+        if not path.startswith("src/"):
+            continue
+        out[path] = blob
+        if path.endswith(".rs"):
+            text = blob.decode("utf-8", errors="replace")
+            if INCLUDE_BYTES_RE.search(text):
+                raise NotPortable(f"{path} uses include_bytes!, which Rattle doesn't have")
+            for rel in INCLUDE_STR_RE.findall(text):
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), rel))
+                if target.startswith(".."):
+                    raise NotPortable(f"{path} includes {rel}, outside the crate")
+                if target not in files:
+                    raise NotPortable(f"{path} includes {rel}, which the published crate lacks")
+                if not target.startswith("src/"):
+                    out[target] = files[target]
+                    extra_srcs.append(target)
+
+    name = bazel_name(crate)
+    features = default_features(manifest, optional)
+    build = [
+        "# Written by Rattle 5. Nothing here comes from the crate's own build files.",
+        f'load({json.dumps(rules)}, "rattle_library")',
+        "",
+        "rattle_library(",
+        f"    name = {json.dumps(name)},",
+        f'    deps = [{json.dumps(std)}],',
+        f"    crate_edition = {json.dumps(edition)},",
+        f"    crate_features = {_starlark_list(features)},",
+    ]
+    if root != "src/lib.rs":
+        build.append(f"    root = {json.dumps(root)},")
+    if extra_srcs:
+        build.append(f'    srcs = glob(["src/**"]) + {_starlark_list(sorted(set(extra_srcs)))},')
+    build.append(")")
+    build_text = "\n".join(build) + "\n"
+    check_build_file(build_text)
+
+    out["BUILD.bazel"] = build_text.encode()
+    if layout == "outside":
+        out["MODULE.bazel"] = (
+            'module(name = "r5_job")\n\n'
+            'bazel_dep(name = "rattle")\n'
+            f'local_path_override(module_name = "rattle", path = {json.dumps(rattle_path)})\n'
+        ).encode()
+        out[".bazelversion"] = b"9.3.1\n"
+        out[".bazelrc"] = b"build --incompatible_strict_action_env\nbuild --sandbox_default_allow_network=false\n"
+
+    digest = hashlib.sha256()
+    for path in sorted(out):
+        digest.update(path.encode() + b"\0" + hashlib.sha256(out[path]).digest())
+    info = {"crate": crate, "version": version, "target": name, "layout": layout, "edition": edition,
+            "features": features, "root": root, "files": len(out), "workspace_sha256": digest.hexdigest()}
+    return out, info
+
+
+def check_build_file(text):
+    """Refuse any BUILD file that could turn off proofs."""
+    for word in FORBIDDEN_IN_BUILD:
+        if re.search(rf"\b{word}\s*=", text):
+            raise ValueError(f"BUILD file sets {word}, which would make the verdict meaningless")

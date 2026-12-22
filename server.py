@@ -1,0 +1,521 @@
+"""Live scan server: finds public Rust repositories, scans them read-only, and
+streams every step to the terminal page.
+
+    python server.py            # http://127.0.0.1:8787
+    python server.py --port 9000 --pace 0.12
+
+Nothing from a scanned repository is written to disk or executed.
+"""
+import argparse
+import collections
+import hmac
+import json
+import os
+import pathlib
+import queue
+import re
+import sys
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from rattle_stage.precheck import Prechecker
+from scanner import scan, sources, verdict
+from scanner.registry import PROOF_STATUSES, Registry
+from scanner.rules import redact
+
+HERE = pathlib.Path(__file__).parent
+AGENT = "RATTLE 5"
+LICENSES = ["mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "zlib", "unlicense", "0bsd"]
+QUERY = "language:Rust license:{lic} size:<1500 stars:>=3 archived:false fork:false"
+MAX_FILE_EVENTS = 28
+GITHUB_EVERY = 8      # one target in eight comes from GitHub search, the rest from crates.io
+
+
+def human(n):
+    for unit, size in (("B", 1e9), ("M", 1e6), ("K", 1e3)):
+        if n >= size:
+            return f"{n / size:.1f}{unit}"
+    return str(n)
+STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
+          "/snakes.js": "text/javascript; charset=utf-8", "/banner.webp": "image/webp"}
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+
+
+class Hub:
+    """Fans events out to every connected terminal and keeps recent history."""
+
+    def __init__(self):
+        self.clients = set()
+        self.history = collections.deque(maxlen=500)
+        self.lock = threading.Lock()
+        self.seq = 0
+
+    def emit(self, kind, payload, keep=True):
+        with self.lock:
+            self.seq += 1
+            ev = {"id": self.seq, "t": time.time(), "kind": kind, **payload}
+            if keep:
+                self.history.append(ev)
+            for q in list(self.clients):
+                try:
+                    q.put_nowait(ev)
+                except queue.Full:
+                    pass
+        return ev
+
+    def subscribe(self):
+        q = queue.Queue(maxsize=2000)
+        with self.lock:
+            backlog = list(self.history)
+            self.clients.add(q)
+        return q, backlog
+
+    def unsubscribe(self, q):
+        with self.lock:
+            self.clients.discard(q)
+
+
+class Worker(threading.Thread):
+    def __init__(self, hub, registry, pace, public=False):
+        super().__init__(daemon=True)
+        self.hub, self.reg, self.pace, self.public = hub, registry, pace, public
+        self.gh = sources.GitHub(use_cli=not public)
+        self.manual = queue.Queue()
+        self.cursor = [0, 1]          # license index, page
+        self.pending = collections.deque()
+        self.crates = sources.CratesIO()
+        self.crate_pending = collections.deque()
+        self.turn = 0
+        self.resumed = False
+        self.github_paused_until = 0.0
+        self.state = "starting"
+
+    # ---- output helpers ----
+    def log(self, text, tone="", tag="rattle5"):
+        self.hub.emit("log", {"text": text, "tone": tone, "tag": tag})
+
+    def stats(self):
+        self.hub.emit("stats", {"counts": self.reg.counts(), "precheck": self.reg.precheck_counts(), "state": self.state,
+                                "api_remaining": self.gh.remaining, "api_limit": self.gh.limit})
+
+    def wait(self, seconds):
+        time.sleep(seconds * self.pace / 0.12 if self.pace else 0)
+
+    # ---- discovery ----
+    @staticmethod
+    def crate_key(c):
+        repo_name = c["repo"].split("/")[1]
+        return c["repo"] if c["crate"].lower() == repo_name.lower() else f"{c['repo']} › {c['crate']}"
+
+    def next_repo(self):
+        try:
+            return self.manual.get_nowait()
+        except queue.Empty:
+            pass
+        self.turn += 1
+        if self.turn % GITHUB_EVERY == 0 and time.time() >= self.github_paused_until:
+            return self.next_github()
+        try:
+            return self.next_crate()
+        except sources.RateLimited:
+            raise
+        except Exception as e:
+            if time.time() < self.github_paused_until:
+                raise
+            self.log(f"crates.io unavailable ({type(e).__name__}); using GitHub search", "medium", "crates")
+            return self.next_github()
+
+    def resume_crates(self):
+        """After a restart, go back to the page of the crates.io list that the scan had reached."""
+        saved = self.reg.get_meta("crates_cursor")
+        if saved:
+            self.crates.next_page, self.crates.page_no = saved
+            self.log(f"resume  crates.io list from page {self.crates.page_no + 1}", "dim", "crates")
+        else:
+            reached = self.reg.last_downloads()
+            if reached and self.reg.counts()["scanned"] > 1000:
+                self.log(f"resume  skipping ahead to crates with about {human(reached)} downloads", "dim", "crates")
+                part_way = self.reg.get_meta("crates_skip")
+                if part_way:
+                    self.crates.next_page, self.crates.page_no = part_way
+                while True:
+                    here = [self.crates.next_page, self.crates.page_no]
+                    self.reg.set_meta("crates_skip", here)  # a restart carries on skipping from here
+                    items, _ = self.crates.page()
+                    if self.crates.page_no == 0 or (items and items[-1]["downloads"] <= reached * 1.02):
+                        self.crates.next_page, self.crates.page_no = here
+                        break
+                    if self.crates.page_no % 25 == 0 and items:
+                        self.log(f"resume  page {self.crates.page_no}, {human(items[-1]['downloads'])} downloads", "dim", "crates")
+        self.resumed = True
+
+    def next_crate(self):
+        """Most-downloaded crates first; only those with no required dependencies are scanned."""
+        while True:
+            while not self.crate_pending:
+                if not self.resumed:
+                    self.resume_crates()
+                here = [self.crates.next_page, self.crates.page_no]
+                items, n = self.crates.page()
+                self.reg.set_meta("crates_cursor", here)  # a restart reads this page again
+                fresh = [c for c in items if not self.reg.seen(self.crate_key(c))]
+                self.log(f"crates  page {self.crates.page_no} by downloads: {n} crates, {len(items)} built from GitHub, "
+                         f"{len(fresh)} not yet in the registry", "dim", "crates")
+                self.crate_pending.extend(fresh)
+            c = self.crate_pending.popleft()
+            deps = self.crates.required_deps(c["crate"], c["version"])
+            if deps:
+                more = "…" if len(deps) > 4 else ""
+                self.log(f"skip    {c['crate']} {c['version']} needs {len(deps)} crate{'s' if len(deps) != 1 else ''} "
+                         f"({', '.join(deps[:4])}{more})",
+                         "dim", "crates")
+                continue
+            self.log(f"select  {c['crate']} {c['version']} has no required dependencies", "", "crates")
+            return {**c, "source": "crates"}
+
+    def next_github(self):
+        while not self.pending:
+            lic = LICENSES[self.cursor[0] % len(LICENSES)]
+            q = QUERY.format(lic=lic)
+            self.log(f"search  {q}  page {self.cursor[1]}", "dim", "github")
+            items = self.gh.search_repos(q, self.cursor[1])
+            self.cursor[0] += 1
+            if self.cursor[0] % len(LICENSES) == 0:
+                self.cursor[1] = self.cursor[1] % 30 + 1
+            fresh = [i for i in items if not self.reg.seen(i["full_name"])]
+            self.log(f"{len(items)} results, {len(fresh)} not yet in the registry", "dim", "github")
+            self.pending.extend(fresh)
+            time.sleep(2.5)  # search allows 30 requests a minute
+        return self.pending.popleft()
+
+    # ---- one repository ----
+    def process(self, item):
+        if item.get("source") == "crates":
+            return self.process_crate(item)
+        full = item["full_name"]
+        lic = (item.get("license") or {}).get("spdx_id") or "NOASSERTION"
+        stars = item.get("stargazers_count", 0)
+        self.hub.emit("repo", {"full_name": full, "url": item["html_url"], "license": lic, "stars": stars,
+                               "size_kb": item.get("size", 0), "description": (item.get("description") or "")[:160]})
+        self.log(f"target  {full}   ★{stars}   {lic}   {item.get('size', 0)} KB", "bold")
+        sha = self.gh.head_sha(full, item.get("default_branch") or "main")
+        self.log(f"pinned  commit {sha[:12]} on {item.get('default_branch')}", "dim", "github")
+        data = self.gh.archive(full, sha)
+        self.log(f"fetched {len(data) / 1024:.0f} KB archive into memory. nothing written to disk, nothing executed", "dim", "github")
+        self.wait(0.3)
+        return self.scan_and_decide(item, data, lic, sha)
+
+    def process_crate(self, c):
+        key = self.crate_key(c)
+        html = f"https://github.com/{c['repo']}"
+        self.hub.emit("repo", {"full_name": key, "url": html, "downloads": c["downloads"],
+                               "crate": f"{c['crate']} {c['version']}", "description": c["description"][:160]})
+        self.log(f"target  {key}   {human(c['downloads'])} downloads   crate {c['crate']} {c['version']}", "bold")
+        data = self.crates.download(c["crate"], c["version"])
+        self.log(f"fetched {len(data) / 1024:.0f} KB published crate from crates.io into memory. "
+                 "nothing written to disk, nothing executed", "dim", "crates")
+        self.wait(0.3)
+        item = {"full_name": key, "html_url": html, "stargazers_count": 0}
+        extra = {"source": "crates", "crate": c["crate"], "version": c["version"], "downloads": c["downloads"]}
+        return self.scan_and_decide(item, data, None, None, extra)
+
+    def scan_and_decide(self, item, data, lic, sha, extra=None):
+        files_emitted, skipped = [], [0]
+
+        def on_file(kind, payload):
+            interesting = payload["findings"] or payload["context"] == "build"
+            if interesting or len(files_emitted) < MAX_FILE_EVENTS:
+                files_emitted.append(payload["path"])
+                self.hub.emit("file", payload)
+                for f in payload["findings"]:
+                    self.log(f"  {f['severity'].upper():8} {f['title']}  {payload['path']}:{f['line']}",
+                             f["severity"], "scan")
+                self.wait(0.12)
+            else:
+                skipped[0] += 1
+
+        self.log("scan    static read of every file: build scripts, macros, cargo config, binaries, blobs, endpoints", "", "scan")
+        try:
+            result = scan.scan_archive(data, on_file)
+        except scan.ArchiveTooLarge as e:
+            return self.finish(item, sha or "", lic or "NOASSERTION", "unverifiable", None,
+                               [f"archive too large to scan ({e})"], [], extra or {})
+        if skipped[0]:
+            self.log(f"  ...and {skipped[0]} more files, nothing to report", "dim", "scan")
+
+        findings, m = result["findings"], result["metrics"]
+        self.check_lookalikes(findings)
+        shown = set(files_emitted)
+        for f in findings:  # findings outside source files: manifests, cargo config, binaries
+            if f["path"] not in shown:
+                where = f"{f['path']}:{f['line']}" if f["line"] else f["path"]
+                self.log(f"  {f['severity'].upper():8} {f['title']}  {where}", f["severity"], "scan")
+        if result["lock_packages"]:
+            self.log(f"osv     checking {len(result['lock_packages'])} locked dependency versions against advisories",
+                     "dim", "osv")
+            try:
+                hits = sources.osv_lookup(result["lock_packages"])
+            except Exception as e:  # OSV being down must not stop the scan
+                hits = {}
+                self.log(f"  osv lookup failed: {e}", "medium", "osv")
+            vulnerable = 0
+            for (name, ver), ids in hits.items():
+                mal = [i for i in ids if i.startswith("MAL-")]
+                if mal:
+                    findings.append({"rule": "osv_malicious", "title": f"Dependency {name} {ver} is a known malicious package",
+                                     "severity": "critical", "path": "Cargo.lock", "line": None,
+                                     "evidence": ", ".join(mal), "context": "build"})
+                    self.log(f"  CRITICAL {name} {ver} is listed as malicious ({', '.join(mal)})", "critical", "osv")
+                else:
+                    vulnerable += 1
+            if vulnerable:
+                findings.append({"rule": "osv_vuln", "title": f"{vulnerable} locked dependency version{'s have' if vulnerable != 1 else ' has'} published advisories",
+                                 "severity": "low", "path": "Cargo.lock", "line": None, "evidence": "", "context": "code"})
+                self.log(f"  note: {vulnerable} locked version{'s have' if vulnerable != 1 else ' has'} advisories "
+                         "(a vulnerability, not malice)", "low", "osv")
+
+        if sha is None:
+            vcs = result.get("vcs") or {}
+            sha = vcs.get("sha") or ""
+            m["path"] = vcs.get("path") or ""
+            where = f" ({m['path']}/)" if m["path"] else ""
+            self.log(f"pinned  published from commit {sha[:12]}{where}" if sha else
+                     "pinned  this release records no source commit", "dim", "crates")
+        if lic is None:
+            lic = m.get("license") or "NOASSERTION"
+            self.log(f"license {lic}, from the crate's Cargo.toml", "dim", "scan")
+        if extra:
+            m.update(extra)
+        self.log(f"metrics {m['rs_files']} .rs files, {m['src_lines']} lines of library source ({m['rs_lines']} with tests), {m['unsafe']} unsafe, "
+                 f"{m['deps']} required deps ({m.get('optional_deps', 0)} optional), build script {'yes' if m['build_script'] else 'no'}, "
+                 f"proc macro {'yes' if m['proc_macro'] else 'no'}, FFI blocks {m['extern_c']}", "dim", "scan")
+        v = verdict.decide(findings, m, lic)
+        return self.finish(item, sha, lic, v["status"], v["severity"], v["reasons"], findings, m)
+
+    def check_lookalikes(self, findings):
+        """A look-alike name is only a typosquat if the crate is obscure. Widely used
+        crates (md-5, sha1, ...) are dropped; if crates.io can't be asked, the finding
+        is downgraded so nothing is flagged on an unchecked guess."""
+        keep = []
+        for f in findings:
+            if f["rule"] != "typosquat":
+                keep.append(f)
+                continue
+            name = f["title"].split("'")[1]
+            try:
+                dl = sources.crates_io_downloads(name)
+                time.sleep(1)  # crates.io asks for at most one request a second
+            except Exception:
+                f["severity"], f["title"] = "low", f["title"] + " (crates.io unreachable, unchecked)"
+                keep.append(f)
+                continue
+            if dl is not None and dl >= 100_000:
+                self.log(f"  checked  {name} is a real crate with {dl:,} downloads; not a typosquat", "dim", "scan")
+                continue
+            f["evidence"] = "not on crates.io" if dl is None else f"only {dl:,} downloads on crates.io"
+            keep.append(f)
+        findings[:] = keep
+
+    def finish(self, item, sha, lic, status, severity, reasons, findings, metrics):
+        row = {"full_name": item["full_name"], "url": item["html_url"], "sha": sha, "license": lic,
+               "stars": item.get("stargazers_count", 0), "status": status, "severity": severity,
+               "reasons": reasons, "findings": findings, "metrics": metrics}
+        self.reg.save(row)
+        words = {"flagged": ("FLAGGED critical: matches a known-malicious pattern. Stops here; never goes to Rattle"
+                             if severity == "critical" else
+                             "FLAGGED for review: risky build-time behaviour, not confirmed malicious. Never goes to Rattle"),
+                 "unverifiable": "CLEAN, but cannot go through Rattle yet",
+                 "ready": "CLEAN and in scope; queued for the Rattle stage"}
+        tone = {"flagged": severity or "high", "unverifiable": "medium", "ready": "ok"}[status]
+        self.log(f"verdict {words[status]}", tone, "verdict")
+        for r in reasons:
+            self.log(f"  - {r}", "dim", "verdict")
+        if status == "ready":
+            self.log("rattle  queued for the Rattle build machine", "dim", "rattle")
+        self.hub.emit("verdict", {"row": row})
+        self.stats()
+
+    def rattle_result(self, report, row):
+        name = f"{report['crate']} {report['version']}"
+        st = report["status"]
+        if st == "verified":
+            secs = report.get("seconds")
+            self.log(f"rattle  {name}  VERIFIED, R1 safe as written", "ok", "rattle")
+            self.log(f"        Rattle's compiler generated and checked the proofs"
+                     f"{f' in {secs:.0f}s' if isinstance(secs, (int, float)) else ''} "
+                     f"(Rattle {str(report.get('rattle_commit', ''))[:7]})", "dim", "rattle")
+            self.log("        no undefined behaviour for any input; it may still panic", "dim", "rattle")
+        elif st == "error":
+            self.log(f"rattle  {name}  the check did not run to an answer; it stays in Ready", "dim", "rattle")
+        else:
+            self.log(f"rattle  {name}  not verified: {row['reasons'][0][len('Rattle R1: '):][:160]}", "medium", "rattle")
+            for line in (report.get("goals") or report.get("errors") or [])[1:4]:
+                self.log(f"        {redact(line)[:160]}", "dim", "rattle")
+        self.hub.emit("verdict", {"row": row})
+        self.stats()
+
+    def run(self):
+        self.state = "scanning"
+        self.log(f"{AGENT} · scan stage online. Independent project, not affiliated with Anthropic.", "bold")
+        self.log("mode    read-only. Repository code is never extracted, built or run.", "dim")
+        self.log(f"github  token {'found' if self.gh.token else 'missing: 60 requests/hour only'}", "dim", "github")
+        self.stats()
+        while True:
+            item = None
+            try:
+                item = self.next_repo()
+                if isinstance(item, str):
+                    item = self.gh.repo(item)
+                self.process(item)
+                self.wait(1.5)
+            except sources.RateLimited as e:
+                # Only GitHub turns wait; crates.io scanning carries on meanwhile.
+                self.github_paused_until = e.reset_at + 2
+                resume = time.strftime("%H:%M UTC", time.gmtime(e.reset_at))
+                self.log(f"github  hourly limit reached; GitHub turns pause until {resume}, crates.io continues",
+                         "medium", "github")
+                if isinstance(item, dict) and item.get("source") != "crates":
+                    self.pending.appendleft(item)
+                self.stats()
+            except Exception as e:
+                name = item.get("full_name") if isinstance(item, dict) else item
+                self.log(f"error   {name}: {type(e).__name__}: {str(e)[:200]}", "high", "error")
+                time.sleep(3)
+
+
+def make_handler(hub, registry, worker):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=86400" if ctype.startswith("image/") else "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                return self._send(200, (HERE / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if self.path in STATIC:
+                return self._send(200, (HERE / "web" / self.path[1:]).read_bytes(), STATIC[self.path])
+            if self.path == "/config.json":
+                return self._send(200, {"public": worker.public})
+            if self.path == "/api/registry":
+                return self._send(200, {"lists": registry.lists(), "counts": registry.counts(),
+                                        "precheck": registry.precheck_counts(), "prechecks": registry.prechecks(),
+                                        "repair": registry.repair_counts(), "repairs": registry.repairs()})
+            if self.path.startswith("/api/repair/"):
+                found = registry.repair_diff(urllib.parse.unquote(self.path[len("/api/repair/"):])[:100])
+                return self._send(200 if found else 404, found or {"error": "no repair for that crate"})
+            if self.path == "/api/rattle/work":
+                return self._send(200, {"items": registry.work()})
+            if self.path == "/events":
+                return self.stream()
+            self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            if self.path == "/api/rattle/verdict":
+                return self.rattle_verdict()
+            if self.path != "/api/queue":
+                return self._send(404, {"error": "not found"})
+            if worker.public:
+                return self._send(403, {"error": "the queue is closed on the public page"})
+            try:
+                n = min(int(self.headers.get("Content-Length") or 0), 2000)
+                repo = json.loads(self.rfile.read(n) or b"{}").get("repo", "").strip()
+            except (ValueError, json.JSONDecodeError):
+                return self._send(400, {"error": "bad request"})
+            repo = re.sub(r"^https?://github\.com/", "", repo).rstrip("/")
+            if not REPO_RE.match(repo):
+                return self._send(400, {"error": "expected owner/name"})
+            worker.manual.put(repo)
+            worker.log(f"queue   {repo} added by operator; scans next", "", "queue")
+            self._send(200, {"queued": repo})
+
+        def rattle_verdict(self):
+            token = os.environ.get("RATTLE5_INTAKE_TOKEN", "")
+            if len(token) < 32:
+                return self._send(503, {"error": "intake is not configured"})
+            given = self.headers.get("Authorization", "")
+            if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
+                return self._send(401, {"error": "unauthorized"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 < n <= 300_000:
+                return self._send(413, {"error": "too large"})
+            try:
+                rep = json.loads(self.rfile.read(n))
+                ok = (isinstance(rep, dict) and rep.get("status") in PROOF_STATUSES and rep.get("rung") == "R1"
+                      and all(isinstance(rep.get(k), str) and 0 < len(rep[k]) <= 200
+                              for k in ("full_name", "crate", "version")))
+            except (ValueError, json.JSONDecodeError):
+                ok = False
+            if not ok:
+                return self._send(400, {"error": "bad report"})
+            for k in ("goals", "errors", "axioms", "features"):
+                rep[k] = [str(x)[:500] for x in (rep.get(k) or [])][:50]
+            for k in ("rattle_commit", "workspace_sha256", "log_tail"):
+                rep[k] = str(rep.get(k) or "")[:8000 if k == "log_tail" else 80]
+            rep["seconds"] = rep["seconds"] if isinstance(rep.get("seconds"), (int, float)) else None
+            row = registry.record_proof(rep)
+            if row is None:
+                return self._send(409, {"error": "no Ready crate at that version"})
+            worker.rattle_result(rep, row)
+            self._send(200, {"recorded": row["status"]})
+
+        def stream(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.end_headers()
+            q, backlog = hub.subscribe()
+            try:
+                for ev in backlog:
+                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                self.wfile.flush()
+                while True:
+                    try:
+                        ev = q.get(timeout=15)
+                        self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+            finally:
+                hub.unsubscribe(q)
+
+    return Handler
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--pace", type=float, default=0.12, help="seconds between file events (0 = as fast as possible)")
+    ap.add_argument("--db", default=str(HERE / "data" / "registry.db"))
+    ap.add_argument("--public", action="store_true", help="close the queue; take the GitHub token from GITHUB_TOKEN only")
+    ap.add_argument("--no-precheck", action="store_true", help="leave the Rattle precheck off")
+    args = ap.parse_args()
+    pathlib.Path(args.db).parent.mkdir(parents=True, exist_ok=True)
+    hub, registry = Hub(), Registry(args.db)
+    worker = Worker(hub, registry, args.pace, args.public)
+    worker.start()
+    if not args.no_precheck:
+        Prechecker(hub, registry, worker.log, worker.crates.download).start()
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker))
+    server.daemon_threads = True
+    print(f"terminal at http://127.0.0.1:{args.port}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

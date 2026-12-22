@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rattle 5 · repository verifier</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="loading">
+<div class="gate" id="gate" role="status" aria-label="Rattle five is loading">
+  <canvas class="gate-snakes" id="gateSnakes" aria-hidden="true"></canvas>
+  <div class="gate-text">
+    <canvas id="gateWord" aria-hidden="true"></canvas>
+    <p id="gateStatus">connecting</p>
+  </div>
+</div>
+
+<div class="mast" id="mast">
+  <canvas class="snakes" id="snakes" aria-hidden="true"></canvas>
+  <h1 class="banner"><span>rattle5</span></h1>
+</div>
+<header>
+  <div class="dots"><i></i><i></i><i></i></div>
+  <div class="title"><b>rattle5</b>@verifier:~/scan</div>
+  <span id="state" class="pill offline">connecting</span>
+  <a class="x-link" href="https://x.com/rattle5ive" target="_blank" rel="noopener noreferrer" aria-label="Rattle five on X"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg><span>rattle5ive</span></a>
+  <button class="ca" id="ca" type="button" title="Copy the contract address 7bEb8AZ2rxuBhf73jMXPvAQz39jk4WzLb3HDnizJpump"><span class="ca-k">CA</span><span class="ca-full" id="caText">7bEb8AZ2rxuBhf73jMXPvAQz39jk4WzLb3HDnizJpump</span><span class="ca-short" aria-hidden="true">7bEb8A…zJpump</span><span class="ca-do" id="caDo" aria-live="polite">copy</span></button>
+  <div class="counts">
+    <span>scanned <b id="n-scanned">0</b></span>
+    <span class="c-ready">ready <b id="n-ready">0</b></span>
+    <span class="c-pre">prechecked <b id="n-prechecked">0</b></span>
+    <span class="c-flagged">flagged <b id="n-flagged">0</b></span>
+    <span class="c-unv">can't verify <b id="n-unverifiable">0</b></span>
+    <span>verified <b id="n-verified">0</b></span>
+    <span>api <b id="n-api">–</b></span>
+  </div>
+</header>
+
+<main>
+  <section class="term" id="term" aria-live="polite"><div id="log"></div><span class="cursor"></span></section>
+  <section class="side">
+    <div class="target" id="target"><div class="meta">waiting for the first repository…</div></div>
+    <div class="code">
+      <div class="code-head"><span class="path" id="c-path">no file yet</span><span class="badge" id="c-ctx">read-only</span><span id="c-lines"></span></div>
+      <div class="code-body" id="c-body"><div class="sweep" id="sweep"></div><div class="code-empty">Files appear here as they are read. Nothing is executed.</div></div>
+    </div>
+    <div class="reg">
+      <div class="tabs" id="tabs">
+        <button data-k="verified">Verified <span>0</span></button>
+        <button data-k="ready" class="on">Ready <span>0</span></button>
+        <button data-k="precheck">Precheck <span>0</span></button>
+        <button data-k="repair">Repair <span>0</span></button>
+        <button data-k="flagged">Flagged <span>0</span></button>
+        <button data-k="unverifiable">Could not verify <span>0</span></button>
+      </div>
+      <div class="rows" id="rows"></div>
+    </div>
+  </section>
+</main>
+
+<footer id="foot">
+  <label for="q">queue ›</label>
+  <input id="q" placeholder="owner/repo or a github.com link, then Enter" autocomplete="off" spellcheck="false">
+  <span class="note">independent project, not affiliated with Anthropic · static scan only, repository code is never run</span>
+</footer>
+
+<script src="snakes.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
