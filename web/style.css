@@ -138,12 +138,21 @@
   .ca { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 11.5px; color: var(--text); }
   .ca:hover { border-color: var(--accent); } .ca:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   .ca-k { color: var(--ok); } .ca-do { color: var(--dim); min-width: 4.4em; text-align: right; } .ca-full { display: none; user-select: text; }
-  @media (min-width: 1640px) { .ca-full { display: inline; } .ca-short { display: none; } }
+  @media (min-width: 1780px) { .ca-full { display: inline; } .ca-short { display: none; } }
   .ca.open .ca-full { display: inline; } .ca.open .ca-short { display: none; }
   @media (max-width: 760px) {
     header { flex-wrap: wrap; row-gap: 7px; }
     .ca { order: 9; width: 100%; padding: 5px 8px; gap: 7px; font-size: clamp(9px, 2.72vw, 12px); }
     .ca-full { display: inline; } .ca-short { display: none; } .ca-do { margin-left: auto; min-width: 0; }
   }
-  @media (min-width: 981px) and (max-width: 1400px) { header { gap: 10px; } .dots, .x-link span, .ca-do { display: none; } .counts { gap: 9px; } }
+  @media (min-width: 981px) and (max-width: 1580px) { header { gap: 10px; } .dots, .x-link span, .ca-do { display: none; } .counts { gap: 9px; } }
   .ca.done { border-color: var(--ok); }
+
+  /* the compiler: a small button in the header, details on the Verified tab */
+  .cc { all: unset; box-sizing: border-box; cursor: pointer; white-space: nowrap; padding: 2px 8px; border: 1px solid var(--line); border-radius: 3px; font-size: 11.5px; color: var(--dim); }
+  .cc[hidden] { display: none; } .cc b { color: var(--ok); font-weight: 500; }
+  .cc:hover { border-color: var(--accent); } .cc:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .compiler a { color: var(--cyan); } .compiler .sha { overflow-wrap: anywhere; color: var(--ok); }
+  @media (min-width: 981px) and (max-width: 1320px) { .cc { display: none; } }
+  @media (min-width: 981px) and (max-width: 1200px) { .counts span:last-child { display: none; } }
+  @media (max-width: 760px) { .cc { order: 8; width: 100%; padding: 5px 8px; } }

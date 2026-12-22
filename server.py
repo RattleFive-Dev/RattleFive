@@ -30,6 +30,9 @@ AGENT = "RATTLE 5"
 LICENSES = ["mit", "apache-2.0", "bsd-3-clause", "bsd-2-clause", "isc", "zlib", "unlicense", "0bsd"]
 QUERY = "language:Rust license:{lic} size:<1500 stars:>=3 archived:false fork:false"
 MAX_FILE_EVENTS = 28
+# Our own build of Rattle's compiler, from Anthropic's source. The SHA-256 is the one other people's builds report.
+COMPILER = {"commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56", "built": "2026-12-22",
+            "sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"}
 GITHUB_EVERY = 8      # one target in eight comes from GitHub search, the rest from crates.io
 
 
@@ -360,6 +363,7 @@ class Worker(threading.Thread):
         self.state = "scanning"
         self.log(f"{AGENT} · scan stage online. Independent project, not affiliated with Anthropic.", "bold")
         self.log("mode    read-only. Repository code is never extracted, built or run.", "dim")
+        self.log(f"rattle  compiler built {COMPILER['built']} from Anthropic's source at {COMPILER['commit'][:7]}", "dim", "rattle")
         self.log(f"github  token {'found' if self.gh.token else 'missing: 60 requests/hour only'}", "dim", "github")
         self.stats()
         while True:
@@ -409,7 +413,8 @@ def make_handler(hub, registry, worker):
             if self.path == "/api/registry":
                 return self._send(200, {"lists": registry.lists(), "counts": registry.counts(),
                                         "precheck": registry.precheck_counts(), "prechecks": registry.prechecks(),
-                                        "repair": registry.repair_counts(), "repairs": registry.repairs()})
+                                        "repair": registry.repair_counts(), "repairs": registry.repairs(),
+                                        "compiler": COMPILER | registry.check_counts()})
             if self.path.startswith("/api/repair/"):
                 found = registry.repair_diff(urllib.parse.unquote(self.path[len("/api/repair/"):])[:100])
                 return self._send(200 if found else 404, found or {"error": "no repair for that crate"})

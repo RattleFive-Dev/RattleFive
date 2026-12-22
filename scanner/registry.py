@@ -252,6 +252,13 @@ class Registry:
         return {"full_name": r[0], "url": r[1], "sha": r[2], "license": r[3], "stars": r[4], "status": status,
                 "severity": r[6], "reasons": reasons, "findings": json.loads(r[8]), "metrics": m}
 
+    def check_counts(self):
+        """How many crates Rattle's compiler has given an answer on. A check that failed to run isn't one."""
+        with self.lock:
+            n, last = self.db.execute("SELECT COUNT(DISTINCT full_name), MAX(checked_at) FROM proofs "
+                                      "WHERE status NOT IN ('error', 'not_portable')").fetchone()
+        return {"checked": n, "last_checked": last}
+
     def lists(self, limit=200):
         with self.lock:
             rows = []

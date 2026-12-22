@@ -142,6 +142,19 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.reg.counts()["ready"], 3)
         self.assertEqual([i["crate"] for i in self.reg.work()], ["heck"])
 
+    def test_page_counts_only_real_answers(self):
+        import json
+        import urllib.request
+        def compiler():
+            return json.loads(urllib.request.urlopen(self.base + "/api/registry").read())["compiler"]
+        self.assertEqual((compiler()["checked"], compiler()["last_checked"]), (0, None))
+        base = {"crate": "itoa", "full_name": "o/itoa", "version": "1.0.15", "rung": "R1"}
+        self.post(base | {"status": "error"})
+        self.assertEqual(compiler()["checked"], 0)  # a check that didn't run is not an answer
+        self.post(base | {"status": "open_goals", "goals": ["goal f: x"]})
+        self.assertEqual(compiler()["checked"], 1)
+        self.assertEqual(len(compiler()["sha256"]), 64)
+
 
 class ResumeTests(unittest.TestCase):
     def worker(self, reg):

@@ -250,6 +250,20 @@
     drawRepairTally();
   }
 
+  // ---------- compiler ----------
+  function compilerBox(c) {
+    const box = el("div", "tally compiler");
+    const head = el("p", "t-head"); head.append(el("b", null, "Rattle's compiler is built"), document.createTextNode(` · ${c.built} · from Anthropic's source at `));
+    const a = el("a", null, c.commit.slice(0, 7)); a.href = "https://github.com/anthropics/rattle/tree/" + c.commit; a.target = "_blank"; a.rel = "noopener noreferrer";
+    head.append(a); box.append(head, el("p", "sha", "sha256 " + c.sha256));
+    const done = el("p", "t-done"); done.append(document.createTextNode("Crates checked by it: "), el("b", null, num(c.checked))); box.append(done);
+    box.append(el("p", "t-note", "Rattle's build is reproducible: build the same commit yourself and you should get the same SHA-256. " + (c.checked
+      ? `Last result ${new Date(c.last_checked * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC.`
+      : "Crate checks haven't started. They run on a separate machine, away from this site.")));
+    return box;
+  }
+  $("cc").addEventListener("click", () => { tab = "verified"; renderRegistry(); $("tabs").scrollIntoView({ block: innerWidth <= 980 ? "start" : "nearest" }); });
+
   // ---------- registry ----------
   let refreshTimer = null;
   function refreshRegistry() {
@@ -271,9 +285,11 @@
     const rows = $("rows"), at = rows.scrollTop; rows.replaceChildren();
     if (tab === "precheck") { renderPrecheck(rows); rows.scrollTop = at; return; }
     if (tab === "repair") { renderRepair(rows); rows.scrollTop = at; return; }
+    $("cc").hidden = !registry.compiler;
+    if (tab === "verified" && registry.compiler) rows.append(compilerBox(registry.compiler));
     const list = (registry.lists[tab] || []);
     if (!list.length) {
-      const msg = { verified: "Nothing verified yet. Crates on the Ready list wait for a check on the Rattle build machine.",
+      const msg = { verified: "Nothing verified yet. Crates appear here only after Rattle's compiler passes them.",
                     ready: "Clean, in-scope crates land here and wait for a check on the Rattle build machine.",
                     flagged: "No repository has been flagged by the security scan.",
                     unverifiable: "Clean repositories that cannot go through Rattle yet land here, with the reasons." }[tab];
