@@ -263,10 +263,13 @@ class Registry:
         with self.lock:
             rows = []
             for status in ("verified", "ready", "flagged", "unverifiable"):
-                rows += self.db.execute(
-                    "SELECT full_name, url, sha, license, stars, status, severity, reasons, findings, metrics, scanned_at "
-                    "FROM repos WHERE status=? "  # crates that Rattle has answered on come first
-                    "ORDER BY json_extract(metrics, '$.rattle.checked_at') DESC, scanned_at DESC LIMIT ?", (status, limit)).fetchall()
+                pick = ("SELECT full_name, url, sha, license, stars, status, severity, reasons, findings, metrics, scanned_at "
+                        "FROM repos WHERE status=? {}ORDER BY scanned_at DESC LIMIT ?")
+                # crates that Rattle has answered on come first, however long ago they were scanned
+                checked = self.db.execute(pick.format("AND full_name IN (SELECT full_name FROM proofs WHERE status != 'error') "),
+                                          (status, limit)).fetchall()
+                seen = {r[0] for r in checked}
+                rows += checked + [r for r in self.db.execute(pick.format(""), (status, limit)) if r[0] not in seen]
             tiers = dict(self.db.execute("SELECT full_name, tier FROM prechecks").fetchall())
         out = {"verified": [], "ready": [], "flagged": [], "unverifiable": [], "error": []}
         for r in rows:
