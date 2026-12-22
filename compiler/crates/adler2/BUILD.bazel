@@ -1,0 +1,8 @@
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "adler2",
+    deps = ["//library/std"],
+    crate_edition = "2021",
+    crate_features = ["std"],
+)

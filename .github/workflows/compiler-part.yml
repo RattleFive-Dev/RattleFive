@@ -1,0 +1,71 @@
+name: Part of a compiler build
+on:
+  workflow_call:
+    inputs:
+      part: { type: string, required: true }
+      previous: { type: string, default: "" }
+    outputs:
+      done:
+        value: ${{ jobs.build.outputs.done }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    outputs:
+      done: ${{ steps.build.outputs.done }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Work folder and swap
+        run: |
+          nproc; grep -m1 'model name' /proc/cpuinfo; grep -qw avx2 /proc/cpuinfo
+          disk=$(df --output=avail,target / /mnt | tail -n +2 | sort -rn | awk 'NR == 1 { print $2 }')
+          sudo mkdir -p /work "${disk%/}/work-disk"
+          sudo mount --bind "${disk%/}/work-disk" /work
+          sudo chown "$USER" /work
+          sudo swapoff -a || true
+          sudo fallocate -l 16G /work/swap && sudo chmod 600 /work/swap
+          sudo mkswap /work/swap > /dev/null && sudo swapon /work/swap
+          free -g; df -h /work
+      - name: Get the progress of part ${{ inputs.previous }}
+        if: inputs.previous != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: progress-${{ inputs.previous }}
+          path: /work/saved
+      - name: Unpack it
+        if: inputs.previous != ''
+        run: tar -C /work -I zstd -xf /work/saved/progress.tar.zst && rm -r /work/saved
+      - name: Build
+        id: build
+        run: |
+          status=0
+          timeout --kill-after=60 305m ./compiler/build.sh /work/rattle-src || status=$?
+          case $status in
+            0) echo done=true >> "$GITHUB_OUTPUT" ;;
+            124 | 137) echo done=false >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+      - name: Pack the progress
+        if: steps.build.outputs.done == 'false'
+        run: mkdir -p /work/saved && tar -C /work -I 'zstd -3 -T0' -cf /work/saved/progress.tar.zst rattle-src
+      - name: Save the progress
+        if: steps.build.outputs.done == 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: progress-${{ inputs.part }}
+          path: /work/saved/progress.tar.zst
+          compression-level: 0
+          retention-days: 3
+      - name: Save the compiler
+        if: steps.build.outputs.done == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compiler
+          path: |
+            /work/rattle-src/rattle/build/rattle
+            /work/rattle-src/rattle/build/SHA256SUMS
+          retention-days: 90

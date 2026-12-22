@@ -1,0 +1,47 @@
+# Has the released compiler check a few crates. check.sh stops if the compiler's SHA-256 is wrong.
+name: Check crates with Rattle
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [adler2, equivalent, rand_core, itoa]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Get the compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/compiler
+          gh release download rattle-3237c1496 -R "$GITHUB_REPOSITORY" -p 'rattle-*.tar.gz' -O /tmp/compiler.tar.gz
+          tar -xzf /tmp/compiler.tar.gz -C /tmp/compiler --strip-components=1
+      - name: Bazelisk and swap
+        run: |
+          curl -fsSL --retry 3 -o /tmp/bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /tmp/bazel" | sha256sum -c -
+          sudo install /tmp/bazel /usr/local/bin/bazel
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /mnt/r-swap && sudo chmod 600 /mnt/r-swap
+          sudo mkswap /mnt/r-swap > /dev/null && sudo swapon /mnt/r-swap
+          grep -qw avx2 /proc/cpuinfo; free -g; df -h / /mnt
+      - name: Check
+        env:
+          CRATE: ${{ matrix.crate }}
+        run: |
+          ./compiler/check.sh /tmp/compiler/rattle "$CRATE" "$RUNNER_TEMP/work"
+      - name: Save the log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: check-${{ matrix.crate }}
+          path: ${{ runner.temp }}/work/check.log
+          if-no-files-found: warn
+          retention-days: 90

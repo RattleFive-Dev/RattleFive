@@ -1,0 +1,24 @@
+# Builds the Rattle compiler from source on standard GitHub-hosted runners.
+# A job may last 6 hours, so an unfinished build is saved and carried on by the next job.
+name: Build the compiler
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: compiler
+  cancel-in-progress: false
+jobs:
+  part1:
+    uses: ./.github/workflows/compiler-part.yml
+    with: { part: "1" }
+  part2:
+    needs: part1
+    if: needs.part1.outputs.done == 'false'
+    uses: ./.github/workflows/compiler-part.yml
+    with: { part: "2", previous: "1" }
+  part3:
+    needs: part2
+    if: needs.part2.outputs.done == 'false'
+    uses: ./.github/workflows/compiler-part.yml
+    with: { part: "3", previous: "2" }

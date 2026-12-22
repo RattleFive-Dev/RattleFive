@@ -1,0 +1,8 @@
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "itoa",
+    deps = ["//library/std"],
+    crate_edition = "2021",
+    crate_features = [],
+)

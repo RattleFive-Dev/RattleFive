@@ -14,7 +14,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Not running yet |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Compiler built, first checks not run yet |
 
 **No crate has been verified yet.** The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -77,6 +77,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `rattle_stage/repair.py` | Repair's edits, and what each one changes |
 | `rattle_stage/workspace.py`, `outcome.py` | Sets a crate up for Rattle and reads the build's outcome. Not yet used on a real Rattle build. |
 | `web/` | The page |
+| `compiler/` | Builds Rattle's compiler from source, and has it check a crate |
 | `tests/` | `python -m unittest discover -s tests -t .` |
 
 The rules follow Rattle at commit
@@ -86,3 +87,4 @@ The rules follow Rattle at commit
 
 [Apache 2.0](LICENSE), the same as Rattle. It covers the code and the evidence files, not the banner image
 (`web/banner.webp`). The crates that Rattle 5 reads keep their own licenses.
+The Rattle compiler in this repo's releases is Anthropic's work, with its own license and notices in the download.

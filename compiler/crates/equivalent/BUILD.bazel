@@ -1,0 +1,8 @@
+load("//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "equivalent",
+    deps = ["//library/std"],
+    crate_edition = "2015",
+    crate_features = [],
+)
