@@ -2,8 +2,9 @@
 
 Rattle's docs say a passing build prints nothing about its proofs except any axioms, that open goals
 are printed with what is known, and that some safe code gets "no proof can be generated yet". The
-exact wording of real logs still has to be checked against a live build; until then every pattern
-here is a reading of the docs, and anything unrecognised is reported as "error", never as verified.
+patterns for a pass and for refused code are checked against real logs of 22 December 2026 (adler2, itoa
+and rand_core). Open goals and axioms are still a reading of the docs. Anything unrecognised is
+reported as "error", never as verified.
 """
 import re
 
@@ -11,6 +12,8 @@ UNSUPPORTED = re.compile(r"no proof can be generated yet|proof that doesn't chec
 GOAL = re.compile(r"^\s{2,}goal\b.*$", re.M)
 ERROR = re.compile(r"^(?:ERROR|error)\b.*$", re.M)
 AXIOM = re.compile(r"^\s*(?:axiom|Axiom)s?\b.*$", re.M)
+COMPILER_ERROR = re.compile(r"^error: .*$", re.M)          # Rattle's own; Bazel's say ERROR
+REFUSED_COUNT = re.compile(r"^found \d+ errors?$", re.M)  # how Rattle ends a list of its errors
 COMPLETED = re.compile(r"^INFO: Build completed successfully", re.M)
 DIALECT_REFUSAL =re.compile(r"\b(?:is refused|isn't supported|not supported|can't be)\b", re.I)
 
@@ -27,7 +30,7 @@ def read(exit_code, log):
       error        anything else, including a log this reader doesn't recognise
     """
     goals = [g.strip() for g in GOAL.findall(log)][:200]
-    errors = [e.strip() for e in ERROR.findall(log)][:50]
+    errors = list(dict.fromkeys(e.strip() for e in COMPILER_ERROR.findall(log) or ERROR.findall(log)))[:50]
     axioms = [a.strip() for a in AXIOM.findall(log)]
     if exit_code == 0 and not COMPLETED.search(log):
         status = "error"  # a pass needs Bazel's own word that the target built
@@ -37,6 +40,8 @@ def read(exit_code, log):
         status = "unsupported"
     elif goals:
         status = "open_goals"
+    elif COMPILER_ERROR.search(log) and REFUSED_COUNT.search(log):
+        status = "refused"
     elif errors and any(DIALECT_REFUSAL.search(e) for e in errors):
         status = "refused"
     else:

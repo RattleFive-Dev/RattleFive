@@ -260,6 +260,8 @@
     box.append(el("p", "t-note", "Rattle's build is reproducible: build the same commit yourself and you should get the same SHA-256. " + (c.checked
       ? `Last result ${new Date(c.last_checked * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC.`
       : "The first crate checks run on GitHub's machines, away from this site.")));
+    const runs = el("a", null, "See the checks and their logs on GitHub"); runs.href = "https://github.com/RattleFive-Dev/RattleFive/actions/workflows/check-crates.yml"; runs.target = "_blank"; runs.rel = "noopener noreferrer";
+    box.append(runs);
     return box;
   }
   $("cc").addEventListener("click", () => { tab = "verified"; renderRegistry(); $("tabs").scrollIntoView({ block: innerWidth <= 980 ? "start" : "nearest" }); });

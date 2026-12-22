@@ -77,6 +77,19 @@ class OutcomeTests(unittest.TestCase):
         self.assertEqual(len(r["goals"]), 2)
         self.assertEqual(outcome.read(1, "something odd\n")["status"], "error")
 
+    def test_real_logs(self):
+        """Cut from the logs of our first run, 22 December 2026."""
+        passed = ("INFO: Found 1 target...\nTarget //job:adler2 up-to-date:\n  bazel-bin/job/adler2.tests.theorem\n"
+                  "INFO: Elapsed time: 6.269s, Critical Path: 3.79s\nINFO: Build completed successfully, 23 total actions\n")
+        self.assertEqual(outcome.read(0, passed)["status"], "verified")
+        step = ("ERROR: /x/job/BUILD.bazel:3:15: Running the bodies step of //job:rand_core failed: (Exit 1): rattle failed\n\n"
+                "error: no bound in scope and no impl shows what this type needs\n  --> job/src/unwrap_err.rs:57:30\n   |\n"
+                "57 | impl<'r, R: TryRng + ?Sized> UnwrapErr<&'r mut R> {\n\nfound 1 error\n")
+        r = outcome.read(1, step + step + "ERROR: Build did NOT complete successfully\n")
+        self.assertEqual((r["status"], r["errors"]), ("refused", ["error: no bound in scope and no impl shows what this type needs"]))
+        setup = "ERROR: /x/job/BUILD.bazel:3:15: no such target\nERROR: Build did NOT complete successfully\n"
+        self.assertEqual(outcome.read(1, setup)["status"], "error")  # Bazel's trouble, not a verdict on the crate
+
 
 class IntakeTests(unittest.TestCase):
     def setUp(self):
@@ -131,6 +144,9 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(self.post(bad), 200)
         heck = self.reg.lists()["unverifiable"][0]
         self.assertIn("2 goal(s) open", heck["reasons"][0])
+        self.reg.save({"full_name": "o/later", "url": "", "sha": "", "license": "MIT", "stars": 0, "status": "unverifiable",
+                       "reasons": [], "findings": [], "metrics": {}})
+        self.assertEqual([r["full_name"] for r in self.reg.lists()["unverifiable"]], ["o/heck", "o/later"])
         for _ in range(3):
             self.post({"full_name": "o/gh", "crate": "gh", "version": "1", "rung": "R1", "status": "error"})
         self.assertEqual(self.reg.work(), [])  # nothing left to hand out

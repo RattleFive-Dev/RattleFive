@@ -62,7 +62,7 @@ def _why_not(report):
         "axioms": "the build relied on axioms, which R1 does not allow",
         "open_goals": f"proofs left {len(report.get('goals') or [])} goal(s) open",
         "unsupported": "Rattle can't generate a proof for some of this code yet",
-        "refused": "Rattle's Rust dialect refused the code",
+        "refused": "Rattle's compiler turned the code down",
         "not_portable": "could not be set up for Rattle",
     }[report["status"]]
     return f"Rattle R1: {label}" + (f": {first}" if first else "")
@@ -265,7 +265,8 @@ class Registry:
             for status in ("verified", "ready", "flagged", "unverifiable"):
                 rows += self.db.execute(
                     "SELECT full_name, url, sha, license, stars, status, severity, reasons, findings, metrics, scanned_at "
-                    "FROM repos WHERE status=? ORDER BY scanned_at DESC LIMIT ?", (status, limit)).fetchall()
+                    "FROM repos WHERE status=? "  # crates that Rattle has answered on come first
+                    "ORDER BY json_extract(metrics, '$.rattle.checked_at') DESC, scanned_at DESC LIMIT ?", (status, limit)).fetchall()
             tiers = dict(self.db.execute("SELECT full_name, tier FROM prechecks").fetchall())
         out = {"verified": [], "ready": [], "flagged": [], "unverifiable": [], "error": []}
         for r in rows:

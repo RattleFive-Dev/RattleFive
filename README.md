@@ -14,10 +14,26 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Compiler built, first crate checks running on GitHub |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | First crates checked: 2 verified, 2 turned down |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
+
+## First Rattle results
+
+Run on GitHub's machines on 22 December 2026 with the compiler from this repo's releases. Each crate's published source
+went in unchanged. [The run and its logs](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849) are public.
+
+| Crate | Result |
+|---|---|
+| `adler2` 2.0.1 | **Verified** |
+| `equivalent` 1.0.3 | **Verified** |
+| `rand_core` 0.10.1 | Turned down. The compiler couldn't find an impl that `src/unwrap_err.rs` relies on. |
+| `itoa` 1.0.19 | Turned down. It turns a raw pointer to one slice type into another, among other things the compiler doesn't take. |
+
+Verified means that Rattle's compiler generated and checked proofs that the crate has no undefined behavior, whatever its
+input. The code may still panic, and this doesn't show that it computes the right answer. Turned down is a limit of Rattle's
+compiler at this commit, not a bug found in the crate.
 
 ## Safety
 
