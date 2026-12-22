@@ -2,6 +2,9 @@
 name: Check crates with Rattle
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [compiler/check.sh, compiler/crates/**, .github/workflows/check-crates.yml]
 permissions:
   contents: read
 jobs:
@@ -21,6 +24,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p /tmp/compiler
+          for i in $(seq 40); do gh release view rattle-3237c1496 -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 && break; sleep 15; done
           gh release download rattle-3237c1496 -R "$GITHUB_REPOSITORY" -p 'rattle-*.tar.gz' -O /tmp/compiler.tar.gz
           tar -xzf /tmp/compiler.tar.gz -C /tmp/compiler --strip-components=1
       - name: Bazelisk and swap

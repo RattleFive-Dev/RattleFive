@@ -19,5 +19,5 @@ It is an x86-64 Linux program that needs AVX2. At 112 MB it is too big for the r
 | `check.sh COMPILER CRATE FOLDER` | Has the compiler check one of the crates in `crates/`. It stops if the compiler's SHA-256 is wrong. |
 | `crates/` | For each crate: the version, the SHA-256 of its download and the Bazel target |
 
-`check.sh` hasn't been run through to a result yet. Rattle's README says the compiler itself isn't verified, and that
+Actions → Check crates with Rattle runs `check.sh` on GitHub, and the logs are there. Rattle's README says the compiler itself isn't verified, and that
 Rattle isn't security audited.

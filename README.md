@@ -14,14 +14,15 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Compiler built, first checks not run yet |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Compiler built, first crate checks running on GitHub |
 
-**No crate has been verified yet.** The precheck and Repair give estimates from reading source text. Only Rattle can
+The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
 
 ## Safety
 
-- A crate's code is never compiled or run. Its archive is read in memory and is never unpacked to disk.
+- A crate's code is never run. The scan, the precheck and Repair only read it, in memory, and never unpack it to disk.
+- The Rattle check compiles and proves a crate on a separate machine. It doesn't run it.
 - The precheck parses each crate in a separate process with a time limit and an empty environment.
 - Flagged crates never move on to the later stages.
 - Rattle is a research preview. Its README says it isn't security audited and shouldn't be used to verify untrusted

@@ -259,7 +259,7 @@
     const done = el("p", "t-done"); done.append(document.createTextNode("Crates checked by it: "), el("b", null, num(c.checked))); box.append(done);
     box.append(el("p", "t-note", "Rattle's build is reproducible: build the same commit yourself and you should get the same SHA-256. " + (c.checked
       ? `Last result ${new Date(c.last_checked * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC.`
-      : "Crate checks haven't started. They run on a separate machine, away from this site.")));
+      : "The first crate checks run on GitHub's machines, away from this site.")));
     return box;
   }
   $("cc").addEventListener("click", () => { tab = "verified"; renderRegistry(); $("tabs").scrollIntoView({ block: innerWidth <= 980 ? "start" : "nearest" }); });
