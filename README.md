@@ -81,3 +81,8 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 
 The rules follow Rattle at commit
 [`3237c1496`](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56).
+
+## License
+
+[Apache 2.0](LICENSE), the same as Rattle. It covers the code and the evidence files, not the banner image
+(`web/banner.webp`). The crates that Rattle 5 reads keep their own licenses.
