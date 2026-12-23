@@ -17,7 +17,7 @@ from scanner.sources import CratesIO  # noqa: E402
 
 COMMIT = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 KNOWN = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-PER_CRATE = 10 * 60       # seconds; a crate that takes longer is left without an answer
+PER_CRATE = 10 * 60       # seconds, unless the list gives a crate its own limit; after that it is left without an answer
 STOP_AFTER = 4 * 3600     # no new crate is started after this
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
@@ -124,11 +124,11 @@ def main(compiler, listing, shard, shards, folder, *flags):
                     dest = job / path
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(blob)
-                code, text, seconds = bazel(src, "//job:" + info["target"], PER_CRATE)
+                code, text, seconds = bazel(src, "//job:" + info["target"], row.get("limit", PER_CRATE))
                 (work / f"logs/{row['crate']}-{row['version']}.log").write_text(text, encoding="utf-8")
                 result = outcome.read(code, text)
             report = {**row, "status": result["status"], "goals": result.get("goals", [])[:20], "errors": result["errors"][:20],
-                      "axioms": result.get("axioms", [])[:20], "features": info.get("features", []), "seconds": seconds,
+                      "axioms": result.get("axioms", [])[:20], "features": info.get("features", []), "env": info.get("env", {}), "seconds": seconds,
                       "workspace_sha256": info.get("workspace_sha256", ""), "rattle_commit": COMMIT}
             out.write(json.dumps(report) + "\n")
             out.flush()

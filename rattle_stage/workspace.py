@@ -18,6 +18,7 @@ from scanner.scan import read_archive
 EDITIONS = {"2015", "2018", "2021", "2024"}
 INCLUDE_STR_RE = re.compile(r"include_str!\s*\(\s*\"([^\"]+)\"\s*\)")
 INCLUDE_BYTES_RE = re.compile(r"include_bytes!\s*\(")
+CARGO_VAR_RE = re.compile(r"\bCARGO_[A-Z_]+\b")
 FORBIDDEN_IN_BUILD = ("proved", "unproved", "axioms")
 
 
@@ -32,7 +33,7 @@ def bazel_name(crate):
 
 def default_features(manifest, optional_deps):
     """Resolve `default` to plain feature names, dropping any that turn on an optional dependency,
-    since R1 builds the crate with no dependencies at all."""
+    since R1 builds the crate with no dependencies at all. `dep?/feature` turns nothing on by itself, so it is passed over."""
     table = manifest.get("features", {}) if isinstance(manifest.get("features"), dict) else {}
     out, todo, seen = [], list(table.get("default", [])), set()
     while todo:
@@ -44,11 +45,34 @@ def default_features(manifest, optional_deps):
             continue  # needs a dependency
         if f not in table:
             continue  # an implicit feature of an optional dependency
-        if any(x.startswith("dep:") or "/" in x or x in optional_deps for x in table[f]):
+        names = [x for x in table[f] if "?/" not in x]
+        if any(x.startswith("dep:") or "/" in x or x in optional_deps for x in names):
             continue  # this feature pulls in a dependency
         out.append(f)
-        todo.extend(table[f])
+        todo.extend(names)
     return sorted(out)
+
+
+def cargo_env(pkg, lib, texts):
+    """What Cargo would tell the crate about itself through `env!`, for the variables that its source names."""
+    word = lambda k: pkg[k] if isinstance(pkg.get(k), str) else ""
+    version = word("version")
+    numbers, _, pre = version.partition("+")[0].partition("-")
+    major, minor, patch = (numbers.split(".") + ["", "", ""])[:3]
+    authors = pkg.get("authors") if isinstance(pkg.get("authors"), list) else []
+    known = {"CARGO_PKG_NAME": word("name"), "CARGO_PKG_VERSION": version, "CARGO_PKG_VERSION_MAJOR": major,
+             "CARGO_PKG_VERSION_MINOR": minor, "CARGO_PKG_VERSION_PATCH": patch, "CARGO_PKG_VERSION_PRE": pre,
+             "CARGO_PKG_AUTHORS": ":".join(str(a) for a in authors), "CARGO_PKG_DESCRIPTION": word("description"),
+             "CARGO_PKG_HOMEPAGE": word("homepage"), "CARGO_PKG_REPOSITORY": word("repository"),
+             "CARGO_PKG_LICENSE": word("license"), "CARGO_PKG_LICENSE_FILE": word("license-file"),
+             "CARGO_PKG_RUST_VERSION": word("rust-version"), "CARGO_PKG_README": word("readme"),
+             "CARGO_CRATE_NAME": lib.get("name") if isinstance(lib.get("name"), str) else word("name").replace("-", "_"),
+             "CARGO_MANIFEST_DIR": "/crate"}  # with Cargo it is wherever the crate was unpacked
+    named = {v for text in texts for v in CARGO_VAR_RE.findall(text)}
+    env = {k: v for k, v in sorted(known.items()) if k in named}
+    if any(ord(c) < 32 and c != "\n" for v in env.values() for c in v):
+        raise NotPortable("its Cargo.toml has control characters in a field that the code reads")
+    return env
 
 
 def _starlark_list(items):
@@ -111,6 +135,7 @@ def build_module(crate_archive, crate, version, layout="inside", rattle_path="/o
                     out[target] = files[target]
                     extra_srcs.append(target)
 
+    env = cargo_env(pkg, lib, [b.decode("utf-8", errors="replace") for p, b in out.items() if p.endswith(".rs")])
     name = bazel_name(crate)
     features = default_features(manifest, optional)
     build = [
@@ -122,7 +147,10 @@ def build_module(crate_archive, crate, version, layout="inside", rattle_path="/o
         f'    deps = [{json.dumps(std)}],',
         f"    crate_edition = {json.dumps(edition)},",
         f"    crate_features = {_starlark_list(features)},",
+        "    const_eval = True,",  # the guide asks for it where a constant or static calls into the library
     ]
+    if env:
+        build.append(f"    crate_env = {json.dumps(env, ensure_ascii=False)},")
     if root != "src/lib.rs":
         build.append(f"    root = {json.dumps(root)},")
     if extra_srcs:
@@ -145,7 +173,7 @@ def build_module(crate_archive, crate, version, layout="inside", rattle_path="/o
     for path in sorted(out):
         digest.update(path.encode() + b"\0" + hashlib.sha256(out[path]).digest())
     info = {"crate": crate, "version": version, "target": name, "layout": layout, "edition": edition,
-            "features": features, "root": root, "files": len(out), "workspace_sha256": digest.hexdigest()}
+            "features": features, "env": env, "root": root, "files": len(out), "workspace_sha256": digest.hexdigest()}
     return out, info
 
 

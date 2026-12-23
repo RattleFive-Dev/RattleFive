@@ -1,4 +1,4 @@
-# Has the released compiler check the crates listed in compiler/batch, a quarter of them on each of four machines.
+# Has the released compiler check the crates in one of the lists in compiler/batch, split between two machines.
 name: Check a batch of crates
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -40,8 +40,9 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
+          LIST: compiler/batch/2026-12-23-rerun.jsonl
         run: |
-          python3 compiler/batch.py /tmp/compiler/rattle compiler/batch/2026-12-22.jsonl "$SHARD" 4 "$RUNNER_TEMP/work"
+          python3 compiler/batch.py /tmp/compiler/rattle "$LIST" "$SHARD" 2 "$RUNNER_TEMP/work"
       - name: Save the results and logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

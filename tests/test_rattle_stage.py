@@ -41,6 +41,21 @@ class WorkspaceTests(unittest.TestCase):
         files, info = self.build({"Cargo.toml": toml, "src/lib.rs": "pub fn f() {}"})
         self.assertEqual(info["features"], ["alloc", "std"])
 
+    def test_weak_features_are_kept(self):
+        table = {"features": {"default": ["std"], "std": ["alloc", "serde?/std"], "alloc": [], "extra": ["serde/std"]}}
+        self.assertEqual(workspace.default_features(table, {"serde"}), ["alloc", "std"])
+        table["features"]["default"] = ["extra"]
+        self.assertEqual(workspace.default_features(table, {"serde"}), [])
+
+    def test_cargo_env(self):
+        pkg = {"name": "a-b", "version": "1.2.3-rc.1+x", "description": 'say "hi"'}
+        src = 'env!("CARGO_PKG_VERSION"); env!("CARGO_PKG_VERSION_PRE"); env!("CARGO_CRATE_NAME"); env!("CARGO_PKG_DESCRIPTION")'
+        self.assertEqual(workspace.cargo_env(pkg, {}, [src]), {
+            "CARGO_PKG_VERSION": "1.2.3-rc.1+x", "CARGO_PKG_VERSION_PRE": "rc.1", "CARGO_CRATE_NAME": "a_b", "CARGO_PKG_DESCRIPTION": 'say "hi"'})
+        self.assertEqual(workspace.cargo_env(pkg, {}, ["fn main() {}"]), {})
+        with self.assertRaises(workspace.NotPortable):
+            workspace.cargo_env({**pkg, "description": "a\x00b"}, {}, [src])
+
     def test_refusals(self):
         cases = {
             "required dependencies": TOML + '[dependencies]\nlibc = "0.2"\n',
