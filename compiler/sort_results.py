@@ -14,7 +14,7 @@ against its hash, and read as text. The groups:
     needs more       refused, or not set up, for lack of another crate, a setting or an optional feature
     no answer        stopped, or the build broke
 """
-import collections, hashlib, json, pathlib, re, sys, tomllib
+import collections, hashlib, json, pathlib, re, sys, time, tomllib
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -121,6 +121,17 @@ def group(result, log, files, tier):
     return "turned down", notes
 
 
+def download(crate, version):
+    """The crate's archive. One dropped connection shouldn't lose a sort of thousands."""
+    for wait in (2, 8, 20, None):
+        try:
+            return CratesIO.download(None, crate, version)
+        except OSError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def main(listing, folder, out):
     known = {(r["crate"], r["version"]): r["sha256"] for r in map(json.loads, open(listing, encoding="utf-8"))}
     results = []
@@ -132,7 +143,7 @@ def main(listing, folder, out):
 
     def one(item):
         r, part = item
-        data = CratesIO.download(None, r["crate"], r["version"])
+        data = download(r["crate"], r["version"])
         if not known[(r["crate"], r["version"])] == r["sha256"] == hashlib.sha256(data).hexdigest():
             raise ValueError(f"{r['crate']}: hashes differ")
         log = part / f"logs/{r['crate']}-{r['version']}.log"

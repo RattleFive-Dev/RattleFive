@@ -1,0 +1,218 @@
+// The table of every crate, a page for each one, and the box that takes a link. The address after # says what is shown:
+//   (nothing) the live scan   #/all?q=…   the table   #/crate/NAME, #/repo/OWNER/NAME   one page   #/check/crate:NAME   a check under way
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const link = (href, text) => { const a = el("a", null, text); a.href = href; if (!href.startsWith("#")) { a.target = "_blank"; a.rel = "noopener noreferrer"; } return a; };
+  const num = (n) => n == null ? "–" : Number(n).toLocaleString("en-US");
+  const human = (n) => n == null ? "–" : n >= 1e9 ? (n / 1e9).toFixed(1) + "B" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "K" : String(n);
+  const secs = (n) => n == null ? "–" : n < 90 ? (n < 10 ? n.toFixed(1) : Math.round(n)) + " s" : Math.round(n / 60) + " min";
+  const day = (t) => t ? new Date(t * 1000).toISOString().slice(0, 10) : "–";
+  const RESULTS = [["verified", "Verified"], ["passed", "Passed, not counted"], ["turned_down", "Turned down"], ["waiting", "Waiting for Rattle"],
+                   ["held", "Not ready for Rattle"], ["flagged", "Flagged"]];
+  const label = (k) => (RESULTS.find(([r]) => r === k) || ["", k])[1];
+  const COLUMNS = [["name", "Crate"], [null, "Repository"], [null, "Result"], ["downloads", "Downloads"], ["lines", "Lines"], ["unsafe", "Unsafe"], ["seconds", "Proof time"], ["at", "Last checked"]];
+  const SIZES = [["", "any size"], ["100", "under 100 lines"], ["200", "100 to 199"], ["400", "200 to 399"], ["800", "400 to 799"], ["more", "800 and up"]];
+  const TIERS = { likely: "looks likely to pass", possible: "could pass", needs_proof: "needs a proof written by hand", empty: "has no functions to check",
+                  blocked: "uses something Rattle doesn't support yet", error: "couldn't be read" };
+  const START = { q: "", result: "", size: "", sort: "downloads", order: "desc", page: 1 };
+  let state = { ...START }, turn = 0, poll = null, back = "#/all";
+  const book = $("book"), box = $("q");
+
+  const pageOf = (r) => r.source === "crates" ? "#/crate/" + encodeURIComponent(r.name) : "#/repo/" + r.repo.split("/").map(encodeURIComponent).join("/");
+  const pageOfId = (id, kind, name) => kind === "crate" ? "#/crate/" + encodeURIComponent(name) : "#/repo/" + id.split("/").map(encodeURIComponent).join("/");
+  const hashOf = (s) => {
+    const p = new URLSearchParams(); for (const k in START) if (String(s[k]) !== String(START[k])) p.set(k, s[k]);
+    const text = p.toString(); return "#/all" + (text ? "?" + text : "");
+  };
+  // typing changes the address without adding a step to the browser's Back button
+  function show(change, step = true) {
+    state = { ...state, page: 1, ...change }; const to = hashOf(state);
+    if (to === location.hash) return route();
+    if (step) location.hash = to; else { history.replaceState(null, "", to); route(); }
+  }
+
+  async function ask(path, options) {
+    const r = await fetch(path, options), body = await r.json().catch(() => ({}));
+    return { ok: r.ok, code: r.status, body };
+  }
+  const trouble = (text = "The site didn't answer. Try again in a moment.") => el("div", "b-note", text);
+
+  // ---------- the table ----------
+  function drawFrame() {
+    if (book.dataset.view === "all") return;
+    book.dataset.view = "all";
+    const bar = el("div", "b-bar"), chips = el("div", "chips"), size = el("select"); chips.id = "chips"; size.id = "size"; size.setAttribute("aria-label", "Size");
+    chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Result");
+    for (const [k, text] of [["", "All"], ...RESULTS]) {
+      const b = el("button", "chip " + k, text); b.type = "button"; b.dataset.r = k; b.append(" ", el("b"));
+      b.addEventListener("click", () => show({ result: k })); chips.append(b);
+    }
+    for (const [k, text] of SIZES) { const o = el("option", null, text); o.value = k; size.append(o); }
+    size.addEventListener("change", () => show({ size: size.value }));
+    bar.append(chips, size);
+    const missing = el("div", "missing"); missing.id = "missing"; missing.hidden = true;
+    const wrap = el("div", "b-wrap"), table = el("table"), head = el("tr"), thead = el("thead"), tbody = el("tbody"); tbody.id = "b-rows"; wrap.id = "b-wrap";
+    for (const [k, text] of COLUMNS) {
+      const th = el("th", "c-" + (k || text.toLowerCase())); th.scope = "col";
+      if (k) { const b = el("button", null, text); b.type = "button"; b.addEventListener("click", () => show(state.sort === k ? { order: state.order === "desc" ? "asc" : "desc" } : { sort: k, order: k === "name" ? "asc" : "desc" })); th.dataset.sort = k; th.append(b); }
+      else th.textContent = text;
+      head.append(th);
+    }
+    thead.append(head); table.append(thead, tbody); wrap.append(table);
+    const foot = el("div", "b-foot"); foot.id = "b-foot";
+    book.replaceChildren(bar, missing, wrap, foot);
+  }
+
+  function line(r) {
+    const tr = el("tr"), name = el("td", "c-name"), a = link(pageOf(r), r.name);
+    name.append(a); if (r.version) name.append(" ", el("span", "ver", r.version));
+    const result = el("td", "c-result"); result.append(el("span", "res " + r.result, label(r.result)));
+    tr.append(name, el("td", "c-repository", r.repo), result);
+    for (const [k, text] of [["downloads", human(r.downloads)], ["lines", num(r.lines)], ["unsafe", num(r.unsafe)], ["seconds", secs(r.seconds)], ["at", day(r.at)]]) tr.append(el("td", "c-" + k, text));
+    tr.addEventListener("click", (e) => { if (!e.target.closest("a") && !String(getSelection())) location.hash = pageOf(r); });
+    return tr;
+  }
+
+  async function table() {
+    const mine = ++turn; drawFrame(); back = hashOf(state);
+    for (const b of $("chips").children) { const on = b.dataset.r === state.result; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
+    $("size").value = state.size; if (document.activeElement !== box) box.value = state.q;
+    let r; try { r = await ask("api/crates?" + new URLSearchParams(state)); } catch (e) { r = { ok: false }; }
+    if (mine !== turn) return;
+    if (!r.ok) { $("b-rows").replaceChildren(); $("b-foot").replaceChildren(trouble()); return; }
+    const d = r.body, every = Object.values(d.counts).reduce((a, b) => a + b, 0);
+    for (const b of $("chips").children) b.querySelector("b").textContent = num(b.dataset.r ? d.counts[b.dataset.r] : every);
+    for (const th of book.querySelectorAll("th[data-sort]")) { const on = th.dataset.sort === state.sort; th.setAttribute("aria-sort", !on ? "none" : state.order === "desc" ? "descending" : "ascending"); }
+    $("b-rows").replaceChildren(...d.rows.map(line)); $("b-wrap").scrollTop = 0;
+    const m = $("missing"); m.hidden = !d.missing; m.replaceChildren();
+    if (d.missing) {
+      const go = el("button", "go", "Check it"); go.type = "button"; go.addEventListener("click", () => submit(state.q));
+      m.append(el("span", null, `We haven't checked ${d.missing.name} yet.`), go);
+    }
+    const foot = $("b-foot"), first = (d.page - 1) * 50 + 1;
+    const step = (text, page, off) => { const b = el("button", null, text); b.type = "button"; b.disabled = off; b.addEventListener("click", () => show({ page })); return b; };
+    foot.replaceChildren(el("span", null, d.total ? `${num(first)} to ${num(first + d.rows.length - 1)} of ${num(d.total)}` : "Nothing matches."),
+      step("← Back", d.page - 1, d.page <= 1), step("Next →", d.page + 1, d.page >= d.pages));
+  }
+
+  // ---------- one page ----------
+  function frame(...parts) {
+    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, "← All crates"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
+  }
+  const SAYS = {
+    verified: () => "Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
+    passed: () => "Rattle's compiler passed it, but we don't call it verified.",
+    turned_down: () => "This version uses something that Rattle's compiler doesn't accept yet. That doesn't mean the crate has a bug.",
+    waiting: () => "The scan didn't flag it, and it could go through Rattle. We run those checks in batches on GitHub's machines, so it can take a while.",
+    held: () => "The scan didn't flag it, but it can't go through Rattle yet.",
+    flagged: (r) => r.severity === "critical" ? "The scan found something that matches a known-malicious pattern. A person should look at it." : "The scan found something risky that a person should look at. It isn't proof of malware.",
+  };
+  function stage(name, state_, text, ...more) {
+    const li = el("li", state_), body = el("div"); body.append(el("b", null, name), " ", el("span", null, text), ...more); li.append(body); return li;
+  }
+  function crate(r) {
+    const m = r.metrics || {}, name = m.crate || r.full_name, rt = m.rattle && !["error", "not_portable"].includes(m.rattle.status) ? m.rattle : null;
+    const head = el("h2", null, name); if (m.version) head.append(" ", el("span", "ver", m.version));
+    const verdict = el("p", "verdict " + r.result, label(r.result)), says = el("p", "says", SAYS[r.result](r));
+    const steps = el("ol", "steps"), found = r.findings || [];
+    const seen = el("div", "small"); for (const f of found.slice(0, 8)) seen.append(el("div", null, `${f.severity.toUpperCase()}  ${f.title}  ${f.path}${f.line ? ":" + f.line : ""}`));
+    steps.append(stage("Scan", r.status === "flagged" ? "bad" : "good", r.status === "flagged" ? "flagged for a person to look at" : found.length ? "not flagged; it noted:" : "nothing to report", ...(found.length ? [seen] : [])));
+    if (r.result === "held" || r.precheck) {
+      const why = r.precheck ? r.precheck.reasons : r.status === "ready" ? ["Rattle 5 only gives Rattle crates that are published on crates.io"] : r.reasons;
+      const list = el("div", "small"); for (const w of (why || []).slice(0, 6)) list.append(el("div", null, w.replace(/ \([DPR, ]+\)/, "")));
+      const t = r.precheck && r.precheck.tier;
+      steps.append(stage("Precheck", t === "likely" || t === "possible" ? "good" : "wait", t ? `an estimate: ${TIERS[t] || t}${(why || []).length && (t === "likely" || t === "possible") ? ". It noted:" : ""}` : "it can't go through Rattle yet", list));
+    } else if (r.result === "waiting") steps.append(stage("Precheck", "wait", "next in line"));
+    if (rt) {
+      const ok = rt.status === "verified", said = el("div", "small"); for (const s of ok ? [] : r.said || []) said.append(el("div", null, s));
+      steps.append(stage("Rattle", ok ? "good" : "wait", (ok ? "passed" : rt.status === "uncounted" ? "passed, not counted" : "turned down") + (rt.seconds != null ? ` in ${secs(rt.seconds)}` : "") + `, ${day(rt.checked_at)}`, said));
+    } else if (r.result === "waiting") steps.append(stage("Rattle", "wait", "not run yet"));
+    const facts = el("dl", "facts"), fact = (k, v) => { if (v != null && v !== "" && v !== "–") facts.append(el("dt", null, k), el("dd", null, v)); };
+    fact("Downloads", m.downloads == null ? null : num(m.downloads)); fact("Stars", m.downloads == null ? num(r.stars) : null);
+    fact("Lines of library source", num(m.src_lines ?? m.rs_lines)); fact("Uses of unsafe", num(m.unsafe));
+    fact("Crates it needs", num(m.deps)); fact("License", r.license); fact("Scanned", day(r.scanned_at));
+    if (rt) { fact("Rattle's commit", (rt.commit || "").slice(0, 9)); fact("Hash of what was checked", rt.workspace_sha256); }
+    const links = el("p", "links");
+    if (m.crate) links.append(link(`https://crates.io/crates/${encodeURIComponent(m.crate)}/${encodeURIComponent(m.version)}`, "crates.io"));
+    if (/^https:\/\/github\.com\//.test(r.url)) links.append(link(r.sha ? `${r.url}/tree/${r.sha}${m.path ? "/" + m.path : ""}` : r.url, "Source on GitHub"));
+    const copy = el("button", "go", "Copy link"); copy.type = "button";
+    copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Copy it from the address bar"; } setTimeout(() => { copy.textContent = "Copy link"; }, 1800); });
+    links.append(copy);
+    frame(head, verdict, says, steps, facts, links);
+    document.title = `${name} · Rattle 5`;
+  }
+  async function one(kind, name) {
+    const mine = ++turn; let r;
+    try { r = await ask(`api/crate?${kind}=${encodeURIComponent(name)}`); } catch (e) { r = { ok: false }; }
+    if (mine !== turn) return;
+    if (r.ok) return crate(r.body);
+    if (r.code !== 404) return frame(trouble());
+    const go = el("button", "go", "Check it"); go.type = "button"; go.addEventListener("click", () => submit(name));
+    frame(el("h2", null, name), el("p", "says", "We haven't checked this one yet."), go);
+  }
+
+  // ---------- a check under way ----------
+  function finished(e) {
+    location.replace(e.ids.length === 1 ? (e.kind === "crate" ? pageOfId("", "crate", e.name) : pageOfId(e.ids[0].split(" › ")[0], e.ids[0].includes(" › ") ? "table" : "repo")) : hashOf({ ...START, q: e.name }));
+  }
+  function arrive(e) {                                     // one repository can hold several crates: then the table lists them
+    if (e.kind === "repo" && (e.ids.length !== 1 || e.ids[0].includes(" › "))) location.replace(hashOf({ ...START, q: e.name })); else finished(e);
+  }
+  async function submit(text) {
+    const mine = ++turn; let r;
+    try { r = await ask("api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: text }) }); } catch (e) { r = { ok: false, body: {} }; }
+    if (mine !== turn) return;
+    if (!r.ok) return frame(el("h2", null, text.slice(0, 80)), trouble(r.body.error));
+    if (r.body.state === "done") return arrive(r.body);
+    location.hash = "#/check/" + r.body.key;
+  }
+  function draw(e) {
+    const steps = el("ol", "steps"), waiting = e.state === "waiting", failed = e.state === "failed";
+    if (failed) steps.append(stage("Not checked", "bad", e.note));
+    else steps.append(stage("In line", waiting ? "wait now" : "good", waiting ? e.note || (e.place > 1 ? `${e.place - 1} ahead of it` : "next") : "done"),
+                      stage("Scan", waiting ? "wait" : "wait now", waiting ? "looks for signs of malware" : "reading its files now"));
+    const more = el("p", "links"), live = link("#/", "Watch the live scan"); if (!failed) more.append(live);
+    frame(el("h2", null, e.name), el("p", "says", failed ? "" : "We read the code. We never run it. This page shows the answer as soon as it's in."), steps, more);
+  }
+  async function follow(key) {
+    const mine = ++turn;
+    const look = async () => {
+      let r; try { r = await ask("api/check?key=" + encodeURIComponent(key)); } catch (e) { r = null; }
+      if (mine !== turn) return;
+      if (r && r.ok) { if (r.body.state === "done") return arrive(r.body); draw(r.body); if (r.body.state === "failed") return; }
+      else if (r && r.code === 404) { const name = key.replace(/^\w+:/, ""); return one(key.startsWith("repo:") ? "repo" : "crate", name); }
+      poll = setTimeout(look, 1500);
+    };
+    look();
+  }
+
+  // ---------- which of them to show ----------
+  function route() {
+    clearTimeout(poll);
+    const h = location.hash, live = !/^#\/(all|crate|repo|check)\b/.test(h), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
+    $("v-live").classList.toggle("on", live); $("v-all").classList.toggle("on", !live);
+    if (live) $("v-live").setAttribute("aria-current", "page"); else $("v-live").removeAttribute("aria-current");
+    if (!live) $("v-all").setAttribute("aria-current", "page"); else $("v-all").removeAttribute("aria-current");
+    document.title = "Rattle 5 · repository verifier";
+    if (live) { turn++; return; }
+    if (h.startsWith("#/all")) {
+      const p = new URLSearchParams(h.slice(h.indexOf("?") < 0 ? h.length : h.indexOf("?") + 1)); state = { ...START };
+      for (const k in START) if (p.has(k)) state[k] = p.get(k);
+      state.page = Math.max(1, parseInt(state.page, 10) || 1); table();
+    } else if (h.startsWith("#/crate/")) one("crate", part(h.slice(8)));
+    else if (h.startsWith("#/repo/")) one("repo", h.slice(7).split("/").map(part).join("/"));
+    else follow(part(h.slice(8)));
+  }
+
+  let typing = null;
+  box.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => show({ q: box.value.trim() }, !location.hash.startsWith("#/all")), 220); });
+  $("find").addEventListener("submit", (e) => {
+    e.preventDefault(); clearTimeout(typing); const text = box.value.trim(); if (!text) return show({ q: "" });
+    if (/[/:]/.test(text)) submit(text); else show({ q: text });          // a link goes straight to its answer
+  });
+  addEventListener("hashchange", route);
+  fetch("api/crates?page=1").then((r) => r.json()).then((d) => { $("v-count").textContent = num(d.total); }).catch(() => {});
+  route();
+})();

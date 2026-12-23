@@ -273,6 +273,9 @@
   addEventListener("r5:loaded", (e) => { loaded.add(e.detail.step); if (e.detail.text) status = e.detail.text; });
 
   function runGate() {
+    if (/^#\/(all|crate|repo|check)\b/.test(location.hash)) {   // someone followed a link to a crate: show it at once
+      gate.hidden = true; document.body.classList.remove("loading"); startStrip(); return;
+    }
     const stage = $("gateSnakes"), word = $("gateWord"), note = $("gateStatus");
     let seen = false; try { seen = sessionStorage.getItem("r5-entered") === "1"; } catch (_) {}
     const cross = reduced ? 900 : seen ? 2600 : narrow() ? 4800 : 6000, giveUp = 10000;

@@ -335,7 +335,7 @@
       const m = r.metrics || {};
       if (m.rattle) {
         const rt = m.rattle, when = rt.checked_at ? new Date(rt.checked_at * 1000).toISOString().slice(0, 10) : "";
-        const line = el("div", "f", `RATTLE ${rt.rung} ${rt.status.replace("_", " ")} · ${when} · Rattle `);
+        const line = el("div", "f", `RATTLE ${rt.rung} ${rt.status === "uncounted" ? "passed, not counted" : rt.status.replace("_", " ")} · ${when} · Rattle `);
         const rc = el("a", null, (rt.commit || "").slice(0, 7) || "unknown");
         if (/^[0-9a-f]{40}$/.test(rt.commit || "")) {
           rc.href = `https://github.com/anthropics/rattle/tree/${rt.commit}`; rc.target = "_blank"; rc.rel = "noopener noreferrer";
@@ -371,17 +371,6 @@
       $("ca").classList.add("open"); getSelection().selectAllChildren($("caText")); say.textContent = "selected";
     }
     setTimeout(() => { say.textContent = "copy"; $("ca").classList.remove("done"); }, 1600);
-  });
-
-  // ---------- queue input ----------
-  $("q").addEventListener("keydown", async (e) => {
-    if (e.key !== "Enter") return;
-    const repo = e.target.value.trim(); if (!repo) return;
-    e.target.value = "";
-    try {
-      const r = await fetch("api/queue", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo }) });
-      if (!r.ok) pending.push({ kind: "log", t: Date.now() / 1000, tag: "queue", tone: "medium", text: `could not queue "${repo}": expected owner/repo` });
-    } catch (err) {}
   });
 
   // ---------- stream ----------

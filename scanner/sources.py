@@ -38,6 +38,11 @@ class GitHub:
         self.token = os.environ.get("GITHUB_TOKEN") or (_cli_token() if use_cli else None)
         self.remaining = None
         self.limit = None
+        self.reset_at = 0.0
+
+    def spare(self, keep):
+        """Whether this hour's requests stretch to more than the `keep` that are held back."""
+        return self.remaining is None or self.remaining > keep or time.time() > self.reset_at
 
     def _open(self, url, accept="application/vnd.github+json"):
         req = urllib.request.Request(url, headers={
@@ -55,6 +60,7 @@ class GitHub:
         if rem is not None and "/search/" not in url:
             self.remaining = int(rem)
             self.limit = int(resp.headers.get("X-RateLimit-Limit") or 0)
+            self.reset_at = float(resp.headers.get("X-RateLimit-Reset") or 0)
         return resp
 
     def _json(self, url):
@@ -160,6 +166,18 @@ class CratesIO:
                 out.append({"crate": c["name"], "version": version, "repo": repo,
                             "downloads": c.get("downloads", 0), "description": (c.get("description") or "").strip()})
         return out, len(data.get("crates", []))
+
+    @staticmethod
+    def one(name):
+        """One crate by name, as page() would list it, except that its source may be anywhere. None if crates.io has none."""
+        try:
+            c = _crates_get(f"{CRATES_API}/crates/{urllib.parse.quote(name)}")["crate"]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+        return {"crate": c["name"], "version": None if c.get("yanked") else c.get("max_stable_version") or c.get("default_version") or c.get("max_version"),
+                "repo": github_repo(c.get("repository")), "downloads": c.get("downloads", 0), "description": (c.get("description") or "").strip()}
 
     def required_deps(self, name, version):
         data = _crates_get(f"{CRATES_API}/crates/{urllib.parse.quote(name)}/{urllib.parse.quote(version)}/dependencies")

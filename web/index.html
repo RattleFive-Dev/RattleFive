@@ -37,6 +37,11 @@
   </div>
 </header>
 
+<form class="find" id="find" role="search">
+  <nav class="views" aria-label="Views"><a href="#/" id="v-live">Live scan</a><a href="#/all" id="v-all">All crates <b id="v-count"></b></a></nav>
+  <input id="q" type="search" aria-label="Search for a crate, or paste a GitHub link" placeholder="Search or paste a GitHub link" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">
+</form>
+
 <main>
   <section class="term" id="term" aria-live="polite"><div id="log"></div><span class="cursor"></span></section>
   <section class="side">
@@ -58,14 +63,14 @@
     </div>
   </section>
 </main>
+<section class="book" id="book" aria-label="All crates" hidden></section>
 
 <footer id="foot">
-  <label for="q">queue ›</label>
-  <input id="q" placeholder="owner/repo or a github.com link, then Enter" autocomplete="off" spellcheck="false">
   <span class="note">independent project, not affiliated with Anthropic · static scan only, repository code is never run</span>
 </footer>
 
 <script src="snakes.js" defer></script>
 <script src="app.js" defer></script>
+<script src="book.js" defer></script>
 </body>
 </html>

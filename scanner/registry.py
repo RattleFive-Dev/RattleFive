@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS proofs (
     full_name        TEXT,
     version          TEXT,
     rung             TEXT,
-    status           TEXT,   -- verified | axioms | open_goals | unsupported | refused | not_portable | error
+    status           TEXT,   -- verified | uncounted | axioms | open_goals | unsupported | refused | not_portable | error
     rattle_commit    TEXT,
     workspace_sha256 TEXT,
     detail           TEXT,   -- JSON: goals, errors, axioms, features, seconds, log_tail
@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS proofs (
 );
 """
 
-PROOF_STATUSES = {"verified", "axioms", "open_goals", "unsupported", "refused", "not_portable", "error"}
+# "uncounted": the compiler passed it, but that says too little to call the crate verified; errors[0] says why
+PROOF_STATUSES = {"verified", "uncounted", "axioms", "open_goals", "unsupported", "refused", "not_portable", "error"}
 PRECHECK_TIERS = ("likely", "possible", "needs_proof", "empty", "blocked", "error")
 MAX_ERRORS = 3  # a crate whose check keeps failing to run stops being handed out
 
@@ -74,6 +75,7 @@ class Registry:
         self.db.executescript(SCHEMA)
         self.lock = threading.Lock()
         self.total = (0.0, 0)
+        self.changed = lambda full_name: None      # called after a row changes; scanner/book.py listens
 
     def seen(self, full_name):
         with self.lock:
@@ -87,6 +89,33 @@ class Registry:
                  row.get("severity"), json.dumps(row["reasons"]), json.dumps(row["findings"]),
                  json.dumps(row["metrics"]), time.time()))
             self.db.commit()
+        self.changed(row["full_name"])
+
+    def brief(self, full_name=None):
+        """What the table shows of every row, or of one."""
+        m = lambda key: f"json_extract(r.metrics, '$.{key}')"
+        sql = ("SELECT r.full_name, r.url, r.status, r.license, r.stars, r.scanned_at, " + ", ".join(m(k) for k in (
+            "crate", "version", "source", "downloads", "src_lines", "rs_lines", "unsafe", "rattle.status", "rattle.seconds", "rattle.checked_at"))
+            + ", p.tier FROM repos r LEFT JOIN prechecks p USING (full_name)" + (" WHERE r.full_name=?" if full_name else ""))
+        with self.lock:
+            return self.db.execute(sql, (full_name,) if full_name else ()).fetchall()
+
+    def one(self, full_name):
+        """Everything the page tells about one row."""
+        with self.lock:
+            r = self.db.execute("SELECT full_name, url, sha, license, stars, status, severity, reasons, findings, metrics, scanned_at "
+                                "FROM repos WHERE full_name=?", (full_name,)).fetchone()
+            if not r:
+                return None
+            pre = self.db.execute("SELECT version, tier, detail FROM prechecks WHERE full_name=?", (full_name,)).fetchone()
+            proof = self.db.execute("SELECT version, detail FROM proofs WHERE full_name=? AND status != 'error' ORDER BY checked_at DESC LIMIT 1",
+                                    (full_name,)).fetchone()
+        m = json.loads(r[9])
+        said = json.loads(proof[1]) if proof and proof[0] == m.get("version") else {}
+        return {"full_name": r[0], "url": r[1], "sha": r[2], "license": r[3], "stars": r[4], "status": r[5], "severity": r[6],
+                "reasons": json.loads(r[7]), "findings": [f for f in json.loads(r[8]) if f["severity"] != "info"][:20], "metrics": m,
+                "scanned_at": r[10], "precheck": {"tier": pre[1], **json.loads(pre[2])} if pre and pre[0] == m.get("version") else None,
+                "said": (said.get("goals") or said.get("errors") or [])[:3], "repair": next(iter(self.repairs(1, full_name)), None)}
 
     def get_meta(self, key):
         with self.lock:
@@ -125,7 +154,7 @@ class Registry:
         out = []
         for full_name, sha, metrics in rows:
             m = json.loads(metrics)
-            if m.get("source") != "crates" or errors.get(full_name, 0) >= MAX_ERRORS:
+            if m.get("source") != "crates" or m.get("rattle", {}).get("status") == "uncounted" or errors.get(full_name, 0) >= MAX_ERRORS:
                 continue
             out.append({"full_name": full_name, "crate": m["crate"], "version": m["version"], "sha": sha})
             if len(out) >= limit:
@@ -148,6 +177,7 @@ class Registry:
             self.db.execute("INSERT OR REPLACE INTO prechecks VALUES (?,?,?,?,?,?,?)",
                             (full_name, version, rules, result["tier"], result["points"], json.dumps(detail), time.time()))
             self.db.commit()
+        self.changed(full_name)
 
     def precheck_counts(self):
         with self.lock:
@@ -243,12 +273,13 @@ class Registry:
                 status = "verified"
                 reasons = ["R1 safe as written: Rattle's compiler generated and checked proofs that this code has "
                            "no undefined behaviour for any input (it may still panic)"]
-            elif report["status"] != "error":
+            elif report["status"] not in ("error", "uncounted"):
                 status = "unverifiable"
                 reasons = [_why_not(report)]
             self.db.execute("UPDATE repos SET status=?, reasons=?, metrics=? WHERE full_name=?",
                             (status, json.dumps(reasons), json.dumps(m), report["full_name"]))
             self.db.commit()
+        self.changed(report["full_name"])
         return {"full_name": r[0], "url": r[1], "sha": r[2], "license": r[3], "stars": r[4], "status": status,
                 "severity": r[6], "reasons": reasons, "findings": json.loads(r[8]), "metrics": m}
 

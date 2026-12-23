@@ -19,6 +19,16 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
 
+## Look up a crate
+
+[rattlefive.com/#/all](https://rattlefive.com/#/all) lists every crate and repository we've scanned. You can search it, filter it by
+result or size, and sort it. Each one has its own page with a link you can share, such as
+[rattlefive.com/#/crate/adler2](https://rattlefive.com/#/crate/adler2).
+
+Paste a GitHub link or a crate's name into the search box and you get the result if we already have it. If we don't, "Check it"
+scans it and prechecks it, usually within a minute or two. The Rattle check isn't part of that: those run in batches on GitHub's
+machines. One visitor can ask for 6 new checks an hour. The program counts them by address, in memory only.
+
 ## First Rattle results
 
 Run on GitHub's machines on 22 December 2026 with the compiler from this repo's releases. Each crate's published source
@@ -75,7 +85,7 @@ Then open http://127.0.0.1:8787. It starts scanning at once, using crates.io, th
 | `--pace 0.12` | Seconds between the files shown on the page |
 | `--db PATH` | Keep the registry somewhere else |
 | `--no-precheck` | Leave out the precheck and Repair |
-| `--public` | Close the queue box, and take a GitHub token only from the environment |
+| `--public` | Limit how many new checks each visitor can ask for, and take a GitHub token only from the environment. The web server in front has to set `X-Real-IP` |
 
 GitHub allows 60 API requests an hour without a token. Set `GITHUB_TOKEN` to raise that. A read-only token with no
 extra permissions is enough. Without `--public`, Rattle 5 also uses the GitHub CLI's token if you are signed in to it.
@@ -104,9 +114,10 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 |---|---|
 | `server.py` | The scan loop, the live event stream and the small web API |
 | `scanner/` | Downloads, malware rules, license checks and the registry |
+| `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
 | `rattle_stage/repair.py` | Repair's edits, and what each one changes |
-| `rattle_stage/workspace.py`, `outcome.py` | Sets a crate up for Rattle and reads the build's outcome. Not yet used on a real Rattle build. |
+| `rattle_stage/workspace.py`, `outcome.py` | Sets a crate up for Rattle and reads the build's outcome |
 | `web/` | The page |
 | `compiler/` | Builds Rattle's compiler from source, and has it check a crate |
 | `tests/` | `python -m unittest discover -s tests -t .` |

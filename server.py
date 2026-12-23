@@ -13,15 +13,16 @@ import json
 import os
 import pathlib
 import queue
-import re
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from rattle_stage.precheck import Prechecker
-from scanner import scan, sources, verdict
+from scanner import asked, scan, sources, verdict
+from scanner.book import SIZES, Book
 from scanner.registry import PROOF_STATUSES, Registry
 from scanner.rules import redact
 
@@ -33,6 +34,7 @@ MAX_FILE_EVENTS = 28
 # Our own build of Rattle's compiler, from Anthropic's source. The SHA-256 is the one other people's builds report.
 COMPILER = {"commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56", "built": "2026-12-22",
             "sha256": "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"}
+GITHUB_KEEP = 30      # GitHub requests an hour held back for what visitors paste
 GITHUB_EVERY = 8      # one target in eight comes from GitHub search, the rest from crates.io
 
 
@@ -42,8 +44,7 @@ def human(n):
             return f"{n / size:.1f}{unit}"
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
-          "/snakes.js": "text/javascript; charset=utf-8", "/banner.webp": "image/webp"}
-REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
+          "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8", "/banner.webp": "image/webp"}
 
 
 class Hub:
@@ -81,11 +82,11 @@ class Hub:
 
 
 class Worker(threading.Thread):
-    def __init__(self, hub, registry, pace, public=False):
+    def __init__(self, hub, registry, pace, public=False, book=None):
         super().__init__(daemon=True)
-        self.hub, self.reg, self.pace, self.public = hub, registry, pace, public
+        self.hub, self.reg, self.pace, self.public, self.book = hub, registry, pace, public, book or Book(registry)
         self.gh = sources.GitHub(use_cli=not public)
-        self.manual = queue.Queue()
+        self.asked = asked.Asked(limited=public)
         self.cursor = [0, 1]          # license index, page
         self.pending = collections.deque()
         self.crates = sources.CratesIO()
@@ -109,16 +110,17 @@ class Worker(threading.Thread):
     # ---- discovery ----
     @staticmethod
     def crate_key(c):
+        if not c["repo"]:
+            return f"crates.io › {c['crate']}"
         repo_name = c["repo"].split("/")[1]
         return c["repo"] if c["crate"].lower() == repo_name.lower() else f"{c['repo']} › {c['crate']}"
 
     def next_repo(self):
-        try:
-            return self.manual.get_nowait()
-        except queue.Empty:
-            pass
+        ask = self.asked.next()
+        if ask:
+            return {"ask": ask}
         self.turn += 1
-        if self.turn % GITHUB_EVERY == 0 and time.time() >= self.github_paused_until:
+        if self.turn % GITHUB_EVERY == 0 and time.time() >= self.github_paused_until and self.gh.spare(GITHUB_KEEP):
             return self.next_github()
         try:
             return self.next_crate()
@@ -167,6 +169,9 @@ class Worker(threading.Thread):
                 self.log(f"crates  page {self.crates.page_no} by downloads: {n} crates, {len(items)} built from GitHub, "
                          f"{len(fresh)} not yet in the registry", "dim", "crates")
                 self.crate_pending.extend(fresh)
+            ask = self.asked.next()                 # a long run of skipped crates shouldn't keep a visitor waiting
+            if ask:
+                return {"ask": ask}
             c = self.crate_pending.popleft()
             deps = self.crates.required_deps(c["crate"], c["version"])
             if deps:
@@ -193,6 +198,57 @@ class Worker(threading.Thread):
             time.sleep(2.5)  # search allows 30 requests a minute
         return self.pending.popleft()
 
+    # ---- what visitors paste ----
+    def look_up(self, kind, name):
+        """The item to scan for a pasted name. Raises Refused with words for the visitor."""
+        if kind == "repo":
+            owner, repo = name.split("/")
+            c = self.crates.one(repo) if asked.CRATE.fullmatch(repo) else None
+            if c and c["version"] and (c["repo"] or "").lower() == name.lower():
+                return {**c, "source": "crates"}    # published under its own name: that release is what Rattle can check
+            if time.time() < self.github_paused_until:
+                raise sources.RateLimited(self.github_paused_until)
+            try:
+                r = self.gh.repo(name)
+            except urllib.error.HTTPError as e:
+                if e.code in (403, 404, 451):
+                    raise asked.Refused("GitHub has no public repository there.") from None
+                raise
+            if r.get("private"):
+                raise asked.Refused("GitHub has no public repository there.")
+            if r.get("language") != "Rust":
+                what = f"mostly {r['language']}" if r.get("language") else "without code it recognises"
+                raise asked.Refused(f"GitHub lists this repository as {what}. Rattle 5 only reads Rust.")
+            return r
+        c = self.crates.one(name)
+        if not c:
+            raise asked.Refused("crates.io has no crate with that name.")
+        if not c["version"]:
+            raise asked.Refused("Every release of that crate has been withdrawn.")
+        return {**c, "source": "crates"}
+
+    def answer(self, ask):
+        """Scan what a visitor asked for, the same way as everything else."""
+        key = ask["key"]
+        try:
+            item = self.look_up(ask["kind"], ask["name"])
+            full = self.crate_key(item) if item.get("source") == "crates" else item["full_name"]
+            if not self.reg.seen(full):
+                self.log(f"asked   {full}: a visitor asked for this one", "", "asked")
+                self.process(item)
+            self.asked.done(key, [full])
+        except asked.Refused as e:
+            self.asked.fail(key, str(e))
+        except sources.RateLimited as e:
+            self.github_paused_until = max(self.github_paused_until, e.reset_at + 2)
+            when = time.strftime("%H:%M UTC", time.gmtime(e.reset_at))
+            self.asked.later(key, e.reset_at + 2, f"GitHub's hourly limit is used up. This one goes ahead at {when}.")
+        except ValueError as e:
+            self.asked.fail(key, "It's too large to read here." if " over " in str(e) else "Its files couldn't be read.")
+        except Exception as e:
+            self.asked.fail(key, "The check failed on our side. Try again later.")
+            self.log(f"error   a visitor's check: {type(e).__name__}", "high", "error")
+
     # ---- one repository ----
     def process(self, item):
         if item.get("source") == "crates":
@@ -212,7 +268,7 @@ class Worker(threading.Thread):
 
     def process_crate(self, c):
         key = self.crate_key(c)
-        html = f"https://github.com/{c['repo']}"
+        html = f"https://github.com/{c['repo']}" if c["repo"] else f"https://crates.io/crates/{c['crate']}"
         self.hub.emit("repo", {"full_name": key, "url": html, "downloads": c["downloads"],
                                "crate": f"{c['crate']} {c['version']}", "description": c["description"][:160]})
         self.log(f"target  {key}   {human(c['downloads'])} downloads   crate {c['crate']} {c['version']}", "bold")
@@ -350,6 +406,8 @@ class Worker(threading.Thread):
                      f"{f' in {secs:.0f}s' if isinstance(secs, (int, float)) else ''} "
                      f"(Rattle {str(report.get('rattle_commit', ''))[:7]})", "dim", "rattle")
             self.log("        no undefined behaviour for any input; it may still panic", "dim", "rattle")
+        elif st == "uncounted":
+            self.log(f"rattle  {name}  passed, not counted: {(report.get('errors') or [''])[0][:160]}", "medium", "rattle")
         elif st == "error":
             self.log(f"rattle  {name}  the check did not run to an answer; it stays in Ready", "dim", "rattle")
         else:
@@ -370,8 +428,9 @@ class Worker(threading.Thread):
             item = None
             try:
                 item = self.next_repo()
-                if isinstance(item, str):
-                    item = self.gh.repo(item)
+                if "ask" in item:
+                    self.answer(item["ask"])
+                    continue
                 self.process(item)
                 self.wait(1.5)
             except sources.RateLimited as e:
@@ -389,7 +448,18 @@ class Worker(threading.Thread):
                 time.sleep(3)
 
 
+def shown(registry, book, full_name):
+    """One crate's page."""
+    row = registry.one(full_name)
+    if row:
+        row["said"] = [redact(str(line))[:300] for line in row["said"]]
+        row["result"] = book.records[full_name]["result"]
+    return row
+
+
 def make_handler(hub, registry, worker):
+    book = worker.book
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -403,45 +473,82 @@ def make_handler(hub, registry, worker):
             self.end_headers()
             self.wfile.write(data)
 
+        def crates(self, args):
+            """The table: /api/crates?q=&result=&size=&sort=&order=&page="""
+            get = lambda k, d="": args.get(k, [d])[0]
+            q, page = get("q").strip()[:200], get("page", "1")
+            target = asked.parse(q) if q else None
+            repo = bool(target) and target[0] == "repo"
+            words = target[1] if target else q
+            out = book.find(words, get("result"), get("size") if get("size") in SIZES else "", get("sort", "downloads"), get("order", "desc") != "asc",
+                            int(page) if page.isdecimal() and len(page) < 7 else 1, repo)
+            # what isn't in the registry yet can be asked for
+            missing = target and not book.known(*target) and {"kind": target[0], "name": target[1]}
+            return self._send(200, {**out, "missing": missing or None})
+
+        def crate(self, args):
+            """One page: /api/crate?crate=NAME or ?repo=OWNER/NAME"""
+            kind = "repo" if "repo" in args else "crate"
+            ids = book.known(kind, args.get(kind, [""])[0][:200])
+            if kind == "repo":
+                ids = [i for i in ids if " › " not in i]
+            row = shown(registry, book, ids[0]) if ids else None
+            return self._send(200 if row else 404, row or {"error": "not in the registry"})
+
+        def check(self):
+            """POST /api/check {"target": "a link or a name"}: what we know, or a place in the line."""
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":     # other sites' pages can't send this
+                return self._send(415, {"error": "send JSON"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n)) if 0 < n <= 2000 else None
+                target = asked.parse(body["target"]) if isinstance(body, dict) and isinstance(body.get("target"), str) else None
+            except (ValueError, RecursionError):
+                target = None
+            if not target:
+                return self._send(400, {"error": "Paste a GitHub link, or type a crate's name."})
+            ids = book.known(*target)
+            if ids:
+                return self._send(200, {"key": ":".join(target), "kind": target[0], "name": target[1], "state": "done", "note": "", "ids": ids})
+            visitor = self.headers.get("X-Real-IP") or self.client_address[0]
+            if ":" in visitor:                      # one household has a whole /64 of IPv6 addresses
+                visitor = ":".join(visitor.split(":")[:4])
+            return self._send(*worker.asked.submit(visitor, *target))
+
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            path, _, query = self.path.partition("?")
+            if path in ("/api/crates", "/api/crate", "/api/check"):
+                args = urllib.parse.parse_qs(query[:1000])
+                if path == "/api/check":
+                    found = worker.asked.show(args.get("key", [""])[0][:200])
+                    return self._send(200 if found else 404, found or {"error": "not in the line"})
+                return self.crates(args) if path == "/api/crates" else self.crate(args)
+            if path in ("/", "/index.html"):
                 return self._send(200, (HERE / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if self.path in STATIC:
-                return self._send(200, (HERE / "web" / self.path[1:]).read_bytes(), STATIC[self.path])
-            if self.path == "/config.json":
+            if path in STATIC:
+                return self._send(200, (HERE / "web" / path[1:]).read_bytes(), STATIC[path])
+            if path == "/config.json":
                 return self._send(200, {"public": worker.public})
-            if self.path == "/api/registry":
+            if path == "/api/registry":
                 return self._send(200, {"lists": registry.lists(), "counts": registry.counts(),
                                         "precheck": registry.precheck_counts(), "prechecks": registry.prechecks(),
                                         "repair": registry.repair_counts(), "repairs": registry.repairs(),
                                         "compiler": COMPILER | registry.check_counts()})
-            if self.path.startswith("/api/repair/"):
-                found = registry.repair_diff(urllib.parse.unquote(self.path[len("/api/repair/"):])[:100])
+            if path.startswith("/api/repair/"):
+                found = registry.repair_diff(urllib.parse.unquote(path[len("/api/repair/"):])[:100])
                 return self._send(200 if found else 404, found or {"error": "no repair for that crate"})
-            if self.path == "/api/rattle/work":
+            if path == "/api/rattle/work":
                 return self._send(200, {"items": registry.work()})
-            if self.path == "/events":
+            if path == "/events":
                 return self.stream()
             self._send(404, {"error": "not found"})
 
         def do_POST(self):
             if self.path == "/api/rattle/verdict":
                 return self.rattle_verdict()
-            if self.path != "/api/queue":
-                return self._send(404, {"error": "not found"})
-            if worker.public:
-                return self._send(403, {"error": "the queue is closed on the public page"})
-            try:
-                n = min(int(self.headers.get("Content-Length") or 0), 2000)
-                repo = json.loads(self.rfile.read(n) or b"{}").get("repo", "").strip()
-            except (ValueError, json.JSONDecodeError):
-                return self._send(400, {"error": "bad request"})
-            repo = re.sub(r"^https?://github\.com/", "", repo).rstrip("/")
-            if not REPO_RE.match(repo):
-                return self._send(400, {"error": "expected owner/name"})
-            worker.manual.put(repo)
-            worker.log(f"queue   {repo} added by operator; scans next", "", "queue")
-            self._send(200, {"queued": repo})
+            if self.path == "/api/check":
+                return self.check()
+            self._send(404, {"error": "not found"})
 
         def rattle_verdict(self):
             token = os.environ.get("RATTLE5_INTAKE_TOKEN", "")
@@ -504,7 +611,7 @@ def main():
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--pace", type=float, default=0.12, help="seconds between file events (0 = as fast as possible)")
     ap.add_argument("--db", default=str(HERE / "data" / "registry.db"))
-    ap.add_argument("--public", action="store_true", help="close the queue; take the GitHub token from GITHUB_TOKEN only")
+    ap.add_argument("--public", action="store_true", help="limit what each visitor can ask for; take the GitHub token from GITHUB_TOKEN only")
     ap.add_argument("--no-precheck", action="store_true", help="leave the Rattle precheck off")
     args = ap.parse_args()
     pathlib.Path(args.db).parent.mkdir(parents=True, exist_ok=True)

@@ -118,7 +118,7 @@ class IntakeTests(unittest.TestCase):
             self.reg.save({"full_name": name, "url": "https://github.com/" + name, "sha": "a" * 40, "license": "MIT",
                            "stars": 0, "status": "ready", "reasons": [], "findings": [], "metrics": m})
         self.results = []
-        worker = type("W", (), {"public": True, "rattle_result": lambda w, rep, row: self.results.append((rep, row))})()
+        worker = type("W", (), {"public": True, "book": server.Book(self.reg), "rattle_result": lambda w, rep, row: self.results.append((rep, row))})()
         os.environ["RATTLE5_INTAKE_TOKEN"] = "t" * 40
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(None, self.reg, worker))
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
