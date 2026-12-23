@@ -47,7 +47,21 @@ class Book:
         self.by_repo = {}
         for r in self.records.values():
             self.by_repo.setdefault(r["repo"].lower(), set()).add(r["id"])
+        self.others = {}                        # crate -> version -> what Rattle said about that release
+        for r in registry.releases():
+            self.release(r)
         registry.changed = self.update
+
+    def release(self, r):
+        """Take in a result about a release other than the one that the table shows."""
+        with self.lock:
+            self.others.setdefault(plain(r["crate"]), {})[r["version"]] = {
+                "crate": r["crate"], "version": r["version"], "result": result_of("", "crates", r["status"], None) if r["status"] != "verified" else "verified",
+                "seconds": r["seconds"], "at": r["at"]}
+
+    def other_releases(self, crate):
+        with self.lock:
+            return sorted(self.others.get(plain(crate), {}).values(), key=lambda r: [int(x) if x.isdecimal() else -1 for x in r["version"].split(".")], reverse=True)
 
     @staticmethod
     def record(row):
@@ -79,8 +93,11 @@ class Book:
         """What we have for each [name, version] of someone's project: the result, and the version that it's about, which may be another one."""
         out = []
         with self.lock:
-            for name, _ in packages:
+            for name, version in packages:
                 r = self.records.get(self.by_crate.get(plain(name)))
+                same = self.others.get(plain(name), {}).get(version)
+                if same and not (r and r["version"] == version):
+                    r = {"name": same["crate"], "version": version, "result": same["result"], "downloads": r and r["downloads"]}
                 out.append(r and {"name": r["name"], "version": r["version"], "result": r["result"], "downloads": r["downloads"]})
         return out
 

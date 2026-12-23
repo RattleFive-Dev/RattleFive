@@ -517,7 +517,9 @@ def make_handler(hub, registry, worker):
             if kind == "repo":
                 ids = [i for i in ids if " › " not in i]
             row = shown(registry, book, ids[0]) if ids else None
-            return self._send(200 if row else 404, row or {"error": "not in the registry"})
+            name = row["metrics"].get("crate") if row else args.get("crate", [""])[0][:200] if kind == "crate" else None
+            others = book.other_releases(name) if name else []
+            return self._send(200 if row else 404, {**(row or {"error": "not in the registry"}), "others": others})
 
         def project(self):
             """POST /api/project {"packages": [["name", "version"], ...]}: what we know about each one, in the same order. Nothing is kept."""
@@ -615,6 +617,11 @@ def make_handler(hub, registry, worker):
             for k in ("rattle_commit", "workspace_sha256", "log_tail"):
                 rep[k] = str(rep.get(k) or "")[:8000 if k == "log_tail" else 80]
             rep["seconds"] = rep["seconds"] if isinstance(rep.get("seconds"), (int, float)) else None
+            if rep.get("release") is True:            # about an exact version that projects use, not the one in the table
+                registry.record_release(rep)
+                if rep["status"] not in ("error", "not_portable"):
+                    book.release({**rep, "at": time.time()})
+                return self._send(200, {"recorded": rep["status"]})
             row = registry.record_proof(rep)
             if row is None:
                 return self._send(409, {"error": "no Ready crate at that version"})

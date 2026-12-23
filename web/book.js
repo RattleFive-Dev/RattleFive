@@ -112,6 +112,12 @@
   function stage(name, state_, text, ...more) {
     const li = el("li", state_), body = el("div"); body.append(el("b", null, name), " ", el("span", null, text), ...more); li.append(body); return li;
   }
+  function releases(list, shown) {                             // other versions of the crate that Rattle has answered on
+    const some = (list || []).filter((o) => o.version !== shown); if (!some.length) return [];
+    const ul = el("ul", "others");
+    for (const o of some) { const li = el("li"); li.append(el("b", null, o.version), " ", el("span", "res " + o.result, label(o.result)), " ", el("span", "ver", day(o.at))); ul.append(li); }
+    return [el("h3", null, shown ? "Other versions Rattle has checked" : "Versions Rattle has checked"), ul];
+  }
   function crate(r) {
     const m = r.metrics || {}, name = m.crate || r.full_name, rt = m.rattle && !["error", "not_portable"].includes(m.rattle.status) ? m.rattle : null;
     const head = el("h2", null, name); if (m.version) head.append(" ", el("span", "ver", m.version));
@@ -134,13 +140,13 @@
     fact("Lines of library source", num(m.src_lines ?? m.rs_lines)); fact("Uses of unsafe", num(m.unsafe));
     fact("Crates it needs", num(m.deps)); fact("License", r.license); fact("Scanned", day(r.scanned_at));
     if (rt) { fact("Rattle's commit", (rt.commit || "").slice(0, 9)); fact("Hash of what was checked", rt.workspace_sha256); }
-    const links = el("p", "links");
+    const links = el("p", "links"), others = releases(r.others, m.version);
     if (m.crate) links.append(link(`https://crates.io/crates/${encodeURIComponent(m.crate)}/${encodeURIComponent(m.version)}`, "crates.io"));
     if (/^https:\/\/github\.com\//.test(r.url)) links.append(link(r.sha ? `${r.url}/tree/${r.sha}${m.path ? "/" + m.path : ""}` : r.url, "Source on GitHub"));
     const copy = el("button", "go", "Copy link"); copy.type = "button";
     copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Copy it from the address bar"; } setTimeout(() => { copy.textContent = "Copy link"; }, 1800); });
     links.append(copy);
-    frame(head, verdict, says, steps, facts, links);
+    frame(head, verdict, says, steps, ...others, facts, links);
     document.title = `${name} · Rattle 5`;
   }
   async function one(kind, name) {
@@ -150,7 +156,8 @@
     if (r.ok) return crate(r.body);
     if (r.code !== 404) return frame(trouble());
     const go = el("button", "go", "Check it"); go.type = "button"; go.addEventListener("click", () => submit(name));
-    frame(el("h2", null, name), el("p", "says", "We haven't checked this one yet."), go);
+    const others = releases(r.body.others);
+    frame(el("h2", null, name), ...others, el("p", "says", others.length ? "We haven't scanned its newest version yet." : "We haven't checked this one yet."), go);
   }
 
   // ---------- a check under way ----------

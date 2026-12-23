@@ -209,6 +209,31 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(self.call("/api/project", body)[0], 404 if body is None else 400)
         self.assertEqual(self.worker.asked.next(), None)                            # looking a project up queues nothing
 
+    def test_other_releases(self):
+        os.environ["RATTLE5_INTAKE_TOKEN"] = "t" * 40
+        self.addCleanup(os.environ.pop, "RATTLE5_INTAKE_TOKEN")
+        def post(crate, version, status, token="t" * 40, **more):
+            body = {"full_name": crate, "crate": crate, "version": version, "status": status, "rung": "R1", "release": True, **more}
+            req = urllib.request.Request(f"http://127.0.0.1:{self.httpd.server_port}/api/rattle/verdict", data=json.dumps(body).encode(), headers={"Authorization": "Bearer " + token})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                return e.code
+        self.assertEqual(post("one", "0.9.0", "verified", token="wrong"), 401)
+        self.assertEqual([post("one", "0.9.0", "verified"), post("one", "0.10.0", "refused"), post("old-one", "0.1.0", "uncounted"), post("one", "0.8.0", "error")], [200] * 4)
+        ask = lambda: [p and (p["version"], p["result"]) for p in self.call("/api/project", {"packages": [
+            ["one", "0.9.0"], ["one", "0.10.0"], ["one", "1.0.0"], ["one", "0.8.0"], ["old_one", "0.1.0"], ["old-one", "0.2.0"]]})[1]["packages"]]
+        want = [("0.9.0", "verified"), ("0.10.0", "turned_down"), ("1.0.0", "waiting"), ("1.0.0", "waiting"), ("0.1.0", "passed"), None]
+        self.assertEqual(ask(), want)
+        page = self.call("/api/crate?crate=one")[1]
+        self.assertEqual((page["result"], page["metrics"]["version"]), ("waiting", "1.0.0"))        # the crate's own row stays as it was
+        self.assertEqual([o["version"] for o in page["others"]][:2], ["0.10.0", "0.9.0"])
+        code, page = self.call("/api/crate?crate=old-one")
+        self.assertEqual((code, page["others"][0]["result"]), (404, "passed"))
+        again = Book(self.reg)                                                                       # it's all there after a restart
+        self.assertEqual([p["result"] for p in again.versions([["one", "0.9.0"], ["one", "0.8.0"]])], ["verified", "waiting"])
+
     def test_table_and_pages(self):
         self.assertEqual(self.call("/api/crates?q=one")[1]["missing"], None)
         self.assertEqual(self.call("/api/crates?q=github.com/x/y")[1]["missing"], {"kind": "repo", "name": "x/y"})

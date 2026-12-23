@@ -49,6 +49,16 @@ CREATE TABLE IF NOT EXISTS proofs (
     detail           TEXT,   -- JSON: goals, errors, axioms, features, seconds, log_tail
     checked_at       REAL
 );
+CREATE TABLE IF NOT EXISTS releases (    -- Rattle's answers about releases that projects use, other than the one in repos
+    crate            TEXT,
+    version          TEXT,
+    status           TEXT,   -- as in proofs
+    rattle_commit    TEXT,
+    workspace_sha256 TEXT,
+    detail           TEXT,   -- JSON: goals, errors, axioms, features, seconds
+    checked_at       REAL,
+    PRIMARY KEY (crate, version)
+);
 """
 
 # "uncounted": the compiler passed it, but that says too little to call the crate verified; errors[0] says why
@@ -282,6 +292,20 @@ class Registry:
         self.changed(report["full_name"])
         return {"full_name": r[0], "url": r[1], "sha": r[2], "license": r[3], "stars": r[4], "status": status,
                 "severity": r[6], "reasons": reasons, "findings": json.loads(r[8]), "metrics": m}
+
+    def record_release(self, report):
+        """Store a Rattle result about one release of a crate. It doesn't touch the crate's own row, which is about another release."""
+        detail = {k: report.get(k) for k in ("goals", "errors", "axioms", "features", "seconds")}
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO releases VALUES (?,?,?,?,?,?,?)",
+                            (report["crate"], report["version"], report["status"], report.get("rattle_commit", ""),
+                             report.get("workspace_sha256", ""), json.dumps(detail), time.time()))
+            self.db.commit()
+
+    def releases(self):
+        with self.lock:
+            rows = self.db.execute("SELECT crate, version, status, detail, checked_at FROM releases WHERE status NOT IN ('error', 'not_portable')").fetchall()
+        return [{"crate": c, "version": v, "status": s, "seconds": json.loads(d).get("seconds"), "at": at} for c, v, s, d, at in rows]
 
     def check_counts(self):
         """How many crates Rattle's compiler has given an answer on. A check that failed to run isn't one."""
