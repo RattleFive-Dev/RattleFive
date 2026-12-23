@@ -29,6 +29,13 @@ Paste a GitHub link or a crate's name into the search box and you get the result
 scans it and prechecks it, usually within a minute or two. The Rattle check isn't part of that: those run in batches on GitHub's
 machines. One visitor can ask for 6 new checks an hour. The program counts them by address, in memory only.
 
+## Check your project
+
+[rattlefive.com/#/project](https://rattlefive.com/#/project) takes a Rust project's `Cargo.lock` and shows which of its packages are
+verified, turned down or not checked yet, at the exact versions it uses. The browser reads the file and sends only the names
+and versions of packages from crates.io. Your own packages, and those from git or a private registry, are counted but not sent.
+The site doesn't keep the list. Each package was checked on its own, so this doesn't prove that a whole project is safe.
+
 ## First Rattle results
 
 Run on GitHub's machines on 22 and 23 December 2026 with the compiler from this repo's releases. Each crate's published source
@@ -120,6 +127,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `server.py` | The scan loop, the live event stream and the small web API |
 | `scanner/` | Downloads, malware rules, license checks and the registry |
 | `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
+| `web/lock.js`, `web/example.lock` | Reads a `Cargo.lock` in the browser, and tokio's as an example |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
 | `rattle_stage/repair.py` | Repair's edits, and what each one changes |
 | `rattle_stage/workspace.py`, `outcome.py` | Sets a crate up for Rattle and reads the build's outcome |

@@ -44,7 +44,8 @@ def human(n):
             return f"{n / size:.1f}{unit}"
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
-          "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8", "/banner.webp": "image/webp"}
+          "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
+          "/lock.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
 
 
 class Hub:
@@ -457,6 +458,7 @@ def shown(registry, book, full_name):
     return row
 
 
+PROJECT_PACKAGES, PROJECT_BYTES = 4000, 300_000      # the most that one Cargo.lock can ask about
 LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages ask for them
 
 
@@ -517,6 +519,24 @@ def make_handler(hub, registry, worker):
             row = shown(registry, book, ids[0]) if ids else None
             return self._send(200 if row else 404, row or {"error": "not in the registry"})
 
+        def project(self):
+            """POST /api/project {"packages": [["name", "version"], ...]}: what we know about each one, in the same order. Nothing is kept."""
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                return self._send(415, {"error": "send JSON"})
+            n = self.headers.get("Content-Length") or ""
+            if not n.isdecimal() or len(n) > 9 or int(n) > PROJECT_BYTES:
+                return self._send(413, {"error": "That project is too big for this page."})
+            try:
+                body = json.loads(self.rfile.read(int(n)))
+                packages = body["packages"]
+                ok = (isinstance(packages, list) and 0 < len(packages) <= PROJECT_PACKAGES
+                      and all(isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in p) for p in packages))
+            except (ValueError, KeyError, TypeError, RecursionError):
+                ok = False
+            if not ok:
+                return self._send(400, {"error": "We couldn't read any packages in that."})
+            return self._send(200, {"packages": book.versions(packages)})
+
         def check(self):
             """POST /api/check {"target": "a link or a name"}: what we know, or a place in the line."""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":     # other sites' pages can't send this
@@ -567,6 +587,8 @@ def make_handler(hub, registry, worker):
                 return self.rattle_verdict()
             if self.path == "/api/check":
                 return self.check()
+            if self.path == "/api/project":
+                return self.project()
             self._send(404, {"error": "not found"})
 
         def rattle_verdict(self):

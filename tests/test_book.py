@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import unittest
@@ -193,6 +195,20 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.call("/api/check", {"target": "again"}, who="2001:db8:1:2:9::9")[0], 429)
         self.assertEqual(self.call("/api/check", {"target": "one"}, who="2001:db8:1:2:9::9")[0], 200)       # looking up is free
 
+    def test_a_project(self):
+        self.reg.record_proof(proof("a/one", "one", "verified"))
+        ask = lambda packages, **more: self.call("/api/project", {"packages": packages}, **more)
+        code, said = ask([["One", "1.0.0"], ["one", "2.0.0"], ["none", "1.0.0"]])
+        self.assertEqual((code, len(said["packages"]), said["packages"][2]), (200, 3, None))
+        self.assertEqual(said["packages"][0], {"name": "one", "version": "1.0.0", "result": "verified", "downloads": 10})
+        self.assertEqual(said["packages"][1]["version"], "1.0.0")                   # the page says that it's another version
+        self.assertEqual(ask([["one", "1.0.0"]], ctype="text/plain")[0], 415)
+        for bad in ([], [["one"]], [["one", 1]], [["one", ""]], ["one"], "one", [["x" * 101, "1"]], [["a", "1"]] * (server.PROJECT_PACKAGES + 1)):
+            self.assertEqual(ask(bad)[0], 400)
+        for body in ([], {}, None):
+            self.assertEqual(self.call("/api/project", body)[0], 404 if body is None else 400)
+        self.assertEqual(self.worker.asked.next(), None)                            # looking a project up queues nothing
+
     def test_table_and_pages(self):
         self.assertEqual(self.call("/api/crates?q=one")[1]["missing"], None)
         self.assertEqual(self.call("/api/crates?q=github.com/x/y")[1]["missing"], {"kind": "repo", "name": "x/y"})
@@ -203,6 +219,62 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(self.call("/api/crate")[0], 404)
         with urllib.request.urlopen(f"http://127.0.0.1:{self.httpd.server_port}/?s=20") as r:      # apps add this to shared links
             self.assertEqual(r.status, 200)
+
+
+WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+LOCK = """# made by Cargo
+version = 4
+
+[[package]]
+name = "mine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "serde"
+version = "1.0.1+build.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab"
+
+[[package]]
+name = "sparse"
+version = "2.0.0-rc.1"
+source = "sparse+https://index.crates.io/"
+
+[[package]]
+name = "secret-git"
+version = "1.0.0"
+source = "git+https://github.com/me/secret#abc"
+
+[[package]]
+name = "secret-registry"
+version = "1.0.0"
+source = "registry+https://crates.example.com/index.crates.io-index"
+
+[metadata]
+name = "not-a-package"
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node.js")
+class LockTests(unittest.TestCase):
+    def read(self, text):
+        with open(os.path.join(WEB, "lock.js"), encoding="utf-8") as f:
+            code = f.read() + "\nprocess.stdout.write(JSON.stringify(readLock(require('fs').readFileSync(0, 'utf8'))));"
+        return json.loads(subprocess.run(["node", "-e", code], input=text.encode(), capture_output=True, check=True, timeout=30).stdout)
+
+    def test_only_public_packages_come_out(self):
+        want = {"packages": [["serde", "1.0.1+build.2"], ["sparse", "2.0.0-rc.1"]], "left": 3}
+        self.assertEqual(self.read(LOCK), want)
+        self.assertEqual(self.read("\ufeff" + LOCK.replace("\n", "\r\n")), want)
+        self.assertEqual(self.read('[package]\nname = "x"\nversion = "1.0.0"\n'), {"packages": [], "left": 0})
+
+    def test_the_example(self):
+        with open(os.path.join(WEB, "example.lock"), encoding="utf-8") as f:
+            found = self.read(f.read())
+        self.assertEqual((len(found["packages"]), found["left"]), (149, 1))
 
 
 if __name__ == "__main__":

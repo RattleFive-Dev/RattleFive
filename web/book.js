@@ -1,5 +1,6 @@
 // The table of every crate, a page for each one, and the box that takes a link. The address after # says what is shown:
 //   (nothing) the live scan   #/all?q=…   the table   #/crate/NAME, #/repo/OWNER/NAME   one page   #/check/crate:NAME   a check under way
+//   #/project   what we know about the packages in a visitor's Cargo.lock
 (() => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -16,7 +17,7 @@
   const TIERS = { likely: "looks likely to pass", possible: "could pass", needs_proof: "needs a proof written by hand", empty: "has no functions to check",
                   blocked: "uses something Rattle doesn't support yet", error: "couldn't be read" };
   const START = { q: "", result: "", size: "", sort: "downloads", order: "desc", page: 1 };
-  let state = { ...START }, turn = 0, poll = null, back = "#/all";
+  let state = { ...START }, turn = 0, poll = null, back = "#/all", project = null;
   const book = $("book"), box = $("q");
 
   const pageOf = (r) => r.source === "crates" ? "#/crate/" + encodeURIComponent(r.name) : "#/repo/" + r.repo.split("/").map(encodeURIComponent).join("/");
@@ -98,7 +99,7 @@
 
   // ---------- one page ----------
   function frame(...parts) {
-    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, "← All crates"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
+    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : "← All crates"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
   }
   const SAYS = {
     verified: () => "Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
@@ -187,16 +188,100 @@
     look();
   }
 
+  // ---------- a visitor's own project ----------
+  const GROUPS = [["flagged", "Flagged"], ["verified", "Verified"], ["other", "Different version"], ["passed", "Passed, not counted"], ["turned_down", "Turned down"],
+                  ["waiting", "Waiting for Rattle"], ["held", "Not ready for Rattle"], ["unknown", "Not scanned yet"]];
+  const ELSE = { verified: "is verified", passed: "passed, not counted", turned_down: "was turned down", waiting: "is waiting for Rattle", held: "isn't ready for Rattle", flagged: "was flagged" };
+  const percent = (n, all) => !n ? "0%" : n / all < 0.01 ? "under 1%" : Math.floor(100 * n / all) + "%";
+  async function open(text, name) {
+    const lock = readLock(text);
+    if (!lock.packages.length) {
+      return drop(/^\[(package|workspace|dependencies)\]/m.test(text) ? "That looks like Cargo.toml. We need Cargo.lock, which sits next to it." :
+        lock.left ? "None of the packages in that file come from crates.io, so there's nothing to look up." : "That doesn't look like a Cargo.lock file.");
+    }
+    const mine = ++turn; let r;
+    try { r = await ask("api/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ packages: lock.packages }) }); } catch (e) { r = { ok: false, body: {} }; }
+    if (mine !== turn) return;
+    if (!r.ok) return drop(r.body.error || "The site didn't answer. Try again in a moment.", text);
+    const rows = lock.packages.map(([crate, version], i) => {
+      const had = r.body.packages[i]; return { crate, version, had, group: !had ? "unknown" : had.version === version ? had.result : "other" };
+    });
+    project = { name, rows, left: lock.left, only: "" }; report();
+  }
+  async function take(file) {
+    if (!file) return;
+    if (file.size > 5e6) return drop("That file is too big to be a Cargo.lock.");
+    open(await file.text(), "Your project");
+  }
+  function page(...parts) { book.dataset.view = "project"; const p = el("div", "one project"); p.append(...parts); book.replaceChildren(p); book.scrollTop = 0; }
+  function drop(problem, pasted = "") {                                   // the form that takes the file
+    const zone = el("label", "zone"), file = el("input"), text = el("textarea"), look = el("button", "go", "Look them up"), example = el("button", "go", "Try it with tokio"), row = el("p", "links");
+    file.type = "file"; file.id = "lock-file"; file.addEventListener("change", () => take(file.files[0]));
+    zone.append(file, el("b", null, "Choose your Cargo.lock"), el("span", null, "or drop it on this page"));
+    text.id = "lock-text"; text.placeholder = "Or paste what's in it here"; text.setAttribute("aria-label", "The contents of Cargo.lock"); text.spellcheck = false; text.value = pasted;
+    look.type = example.type = "button"; look.addEventListener("click", () => open(text.value, "Your project"));
+    example.addEventListener("click", async () => { const mine = ++turn; try { const r = await fetch("example.lock"); if (!r.ok) throw 0; const t = await r.text(); if (mine === turn) open(t, "tokio 1.55.0"); } catch (e) { if (mine === turn) drop("The site didn't answer. Try again in a moment."); } });
+    row.append(look, example);
+    const warn = problem ? [el("p", "problem", problem)] : []; if (problem) warn[0].setAttribute("role", "alert");
+    page(el("h2", null, "Check your project"), el("p", "says", "See which of the packages your Rust project uses are verified. Cargo.lock lists them all, and it sits next to your Cargo.toml."),
+      ...warn, zone, text, row, el("p", "says small", "Your browser reads the file. It sends us only the names and versions of packages from crates.io, and we don't keep them."));
+  }
+  function report() {
+    const { name, rows, left } = project, count = {}, total = rows.length;
+    for (const r of rows) count[r.group] = (count[r.group] || 0) + 1;
+    const shown = GROUPS.filter(([k]) => count[k]), yes = count.verified || 0, title = `${num(yes)} of ${num(total)} package${total === 1 ? "" : "s"} verified`;
+    const bar = el("div", "meter"); bar.setAttribute("aria-hidden", "true");
+    for (const [k] of shown) { const part = el("i", k); part.style.flexGrow = count[k]; bar.append(part); }
+    const chips = el("div", "chips"), list = el("tbody"); chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Result");
+    const fill = () => {
+      for (const b of chips.children) { const on = b.dataset.r === project.only; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
+      const order = GROUPS.map(([k]) => k), some = rows.filter((r) => !project.only || r.group === project.only);
+      some.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || (a.group === "other" ? order.indexOf(a.had.result) - order.indexOf(b.had.result) : 0) || ((b.had || {}).downloads || 0) - ((a.had || {}).downloads || 0) || a.crate.localeCompare(b.crate));
+      list.replaceChildren(...some.map((r) => {
+        const tr = el("tr"), to = "#/crate/" + encodeURIComponent(r.crate), crate = el("td", "c-name"), result = el("td", "c-result");
+        crate.append(link(to, r.crate), " ", el("span", "ver", r.version));
+        result.append(r.group === "other" ? el("span", "res other", `${r.had.version} ${ELSE[r.had.result]}`) : el("span", "res " + r.group, GROUPS.find(([k]) => k === r.group)[1]));
+        tr.append(crate, result, el("td", "c-downloads", r.had ? human(r.had.downloads) : "–"));
+        tr.addEventListener("click", (e) => { if (!e.target.closest("a") && !String(getSelection())) location.hash = to; });
+        return tr;
+      }));
+    };
+    for (const [k, text] of [["", "All"], ...shown]) {
+      const b = el("button", "chip", text); b.type = "button"; b.dataset.r = k; b.append(" ", el("b", null, num(k ? count[k] : total))); b.addEventListener("click", () => { project.only = k; fill(); }); chips.append(b);
+    }
+    const table = el("table"), head = el("tr"), thead = el("thead");
+    for (const [c, text] of [["c-name", "Package"], ["c-result", "Result"], ["c-downloads", "Downloads"]]) { const th = el("th", c, text); th.scope = "col"; head.append(th); }
+    thead.append(head); table.append(thead, list);
+    const again = el("button", "go", "Check another"), copy = el("button", "go", "Copy summary"), row = el("p", "links"); again.type = copy.type = "button";
+    again.addEventListener("click", () => { project = null; drop(); });
+    copy.addEventListener("click", async () => {
+      const said = `${name}: ${title}.\n` + shown.filter(([k]) => k !== "verified").map(([k, text]) => `${text}: ${num(count[k])}`).join("\n") + `\n${location.origin}${location.pathname}#/project`;
+      try { await navigator.clipboard.writeText(said); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Couldn't copy"; } setTimeout(() => { copy.textContent = "Copy summary"; }, 1800);
+    });
+    row.append(copy, again);
+    const notes = [`That's ${percent(yes, total)} of the packages it gets from crates.io, at exactly the versions it uses.`];
+    if (left) notes.push(`${num(left)} other${left === 1 ? " is" : "s are"} the project's own or from somewhere else, so we didn't look ${left === 1 ? "it" : "them"} up.`);
+    page(el("p", "name", name), el("h2", null, title), bar, el("p", "says", notes.join(" ")), row, chips, table,
+      el("p", "says small", "Verified means Rattle's compiler proved the package has no undefined behaviour, checked on its own with its default features on 64-bit Linux. It doesn't prove that the whole project is safe. Open a package to see more, or to ask for a scan if we don't have it."));
+    fill();
+  }
+  function own() { turn++; back = "#/project"; document.title = "Your project · Rattle 5"; if (project) report(); else drop(); }
+  const here = () => location.hash.startsWith("#/project");    // a dropped file must not replace the page
+  addEventListener("dragover", (e) => { if (here()) { e.preventDefault(); book.classList.add("over"); } });
+  addEventListener("dragleave", (e) => { if (!e.relatedTarget) book.classList.remove("over"); });
+  addEventListener("drop", (e) => { book.classList.remove("over"); if (here()) { e.preventDefault(); take(e.dataTransfer.files[0]); } });
+
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check)\b/.test(h), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project)\b/.test(h), mine = h.startsWith("#/project"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
-    $("v-live").classList.toggle("on", live); $("v-all").classList.toggle("on", !live);
-    if (live) $("v-live").setAttribute("aria-current", "page"); else $("v-live").removeAttribute("aria-current");
-    if (!live) $("v-all").setAttribute("aria-current", "page"); else $("v-all").removeAttribute("aria-current");
+    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine], ["v-project", mine]]) {
+      $(id).classList.toggle("on", on); if (on) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
+    }
     document.title = "Rattle 5 · repository verifier";
     if (live) { turn++; return; }
+    if (mine) return own();
     if (h.startsWith("#/all")) {
       const p = new URLSearchParams(h.slice(h.indexOf("?") < 0 ? h.length : h.indexOf("?") + 1)); state = { ...START };
       for (const k in START) if (p.has(k)) state[k] = p.get(k);

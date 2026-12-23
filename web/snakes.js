@@ -273,7 +273,7 @@
   addEventListener("r5:loaded", (e) => { loaded.add(e.detail.step); if (e.detail.text) status = e.detail.text; });
 
   function runGate() {
-    if (/^#\/(all|crate|repo|check)\b/.test(location.hash)) {   // someone followed a link to a crate: show it at once
+    if (/^#\/(all|crate|repo|check|project)\b/.test(location.hash)) {   // someone followed a link to a crate: show it at once
       gate.hidden = true; document.body.classList.remove("loading"); startStrip(); return;
     }
     const stage = $("gateSnakes"), word = $("gateWord"), note = $("gateStatus");

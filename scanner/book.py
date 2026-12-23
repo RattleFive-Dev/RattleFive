@@ -75,6 +75,15 @@ class Book:
                 return [found] if found else []
             return sorted(self.by_repo.get(name.lower(), ()))
 
+    def versions(self, packages):
+        """What we have for each [name, version] of someone's project: the result, and the version that it's about, which may be another one."""
+        out = []
+        with self.lock:
+            for name, _ in packages:
+                r = self.records.get(self.by_crate.get(plain(name)))
+                out.append(r and {"name": r["name"], "version": r["version"], "result": r["result"], "downloads": r["downloads"]})
+        return out
+
     def find(self, q="", result="", size="", sort="downloads", desc=True, page=1, repo=False):
         """One page of the table, and how many records each result has under the same search."""
         ask = (q, result, size, sort, desc, page, repo)
