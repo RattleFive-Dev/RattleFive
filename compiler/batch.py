@@ -17,7 +17,7 @@ from scanner.sources import CratesIO  # noqa: E402
 
 COMMIT = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
 KNOWN = "f33002fbf311d44a0c1d4df229dbcbed5bdb06e401a992fb12f615fdc35747e0"
-PER_CRATE = 10 * 60       # seconds, unless the list gives a crate its own limit; after that it is left without an answer
+PER_CRATE = 30 * 60       # seconds, unless the list gives a crate its own limit; after that it is left without an answer
 STOP_AFTER = 4 * 3600     # no new crate is started after this
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
