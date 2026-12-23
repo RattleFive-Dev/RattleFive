@@ -176,6 +176,11 @@ class IntakeTests(unittest.TestCase):
     def test_page_counts_only_real_answers(self):
         import json
         import urllib.request
+        from unittest import mock
+        import server
+        patch = mock.patch.object(server, "LISTS_KEPT", 0)
+        patch.start()
+        self.addCleanup(patch.stop)
         def compiler():
             return json.loads(urllib.request.urlopen(self.base + "/api/registry").read())["compiler"]
         self.assertEqual((compiler()["checked"], compiler()["last_checked"]), (0, None))
@@ -185,6 +190,14 @@ class IntakeTests(unittest.TestCase):
         self.post(base | {"status": "open_goals", "goals": ["goal f: x"]})
         self.assertEqual(compiler()["checked"], 1)
         self.assertEqual(len(compiler()["sha256"]), 64)
+
+    def test_pages_share_one_copy_of_the_lists(self):
+        import urllib.request
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest import mock
+        with mock.patch.object(self.reg, "lists", wraps=self.reg.lists) as made, ThreadPoolExecutor(8) as pool:
+            got = list(pool.map(lambda _: urllib.request.urlopen(self.base + "/api/registry").read(), range(24)))
+        self.assertEqual((made.call_count, len(set(got))), (1, 1))
 
 
 class ResumeTests(unittest.TestCase):

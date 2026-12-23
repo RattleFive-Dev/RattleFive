@@ -104,7 +104,7 @@
     else if (ev.kind === "file") showFile(ev);
     else if (ev.kind === "repo") showTarget(ev);
     else if (ev.kind === "stats") setStats(ev);
-    else if (ev.kind === "verdict") refreshRegistry();
+    else if (ev.kind === "verdict") refreshSoon();
   }
 
   // ---------- precheck ----------
@@ -267,7 +267,9 @@
   $("cc").addEventListener("click", () => { tab = "verified"; renderRegistry(); $("tabs").scrollIntoView({ block: innerWidth <= 980 ? "start" : "nearest" }); });
 
   // ---------- registry ----------
-  let refreshTimer = null;
+  let refreshTimer = null, soon = null;
+  // results can come in many a second: load the lists once for all of them, after the server's own copy is out of date
+  function refreshSoon() { soon ??= setTimeout(() => { soon = null; refreshRegistry(); }, 6000 + Math.random() * 3000); }
   function refreshRegistry() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(async () => {

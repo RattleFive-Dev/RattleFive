@@ -457,8 +457,30 @@ def shown(registry, book, full_name):
     return row
 
 
+LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages ask for them
+
+
 def make_handler(hub, registry, worker):
     book = worker.book
+    kept, making = {"at": None, "body": b""}, threading.Lock()
+
+    def page_lists():
+        """The answer to /api/registry. It is slow to put together, so one request makes it and the others share it."""
+        if kept["at"] is not None and time.monotonic() - kept["at"] < LISTS_KEPT:
+            return kept["body"]
+        if not making.acquire(blocking=kept["at"] is None):
+            return kept["body"]                             # another request is making the new one
+        try:
+            if kept["at"] is None or time.monotonic() - kept["at"] >= LISTS_KEPT:
+                started = time.monotonic()
+                kept["body"] = json.dumps({"lists": registry.lists(), "counts": registry.counts(),
+                                           "precheck": registry.precheck_counts(), "prechecks": registry.prechecks(),
+                                           "repair": registry.repair_counts(), "repairs": registry.repairs(),
+                                           "compiler": COMPILER | registry.check_counts()}).encode()
+                kept["at"] = started
+            return kept["body"]
+        finally:
+            making.release()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -530,10 +552,7 @@ def make_handler(hub, registry, worker):
             if path == "/config.json":
                 return self._send(200, {"public": worker.public})
             if path == "/api/registry":
-                return self._send(200, {"lists": registry.lists(), "counts": registry.counts(),
-                                        "precheck": registry.precheck_counts(), "prechecks": registry.prechecks(),
-                                        "repair": registry.repair_counts(), "repairs": registry.repairs(),
-                                        "compiler": COMPILER | registry.check_counts()})
+                return self._send(200, page_lists())
             if path.startswith("/api/repair/"):
                 found = registry.repair_diff(urllib.parse.unquote(path[len("/api/repair/"):])[:100])
                 return self._send(200 if found else 404, found or {"error": "no repair for that crate"})
