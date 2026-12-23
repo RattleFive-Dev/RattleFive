@@ -40,7 +40,7 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
-          LIST: compiler/batch/2026-12-23-linked.jsonl
+          LIST: compiler/batch/2026-12-23-linked-2.jsonl
         run: |
           python3 compiler/batch.py /tmp/compiler/rattle "$LIST" "$SHARD" 16 "$RUNNER_TEMP/work"
           df -h /

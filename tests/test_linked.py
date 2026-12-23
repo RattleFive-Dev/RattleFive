@@ -5,7 +5,7 @@ import tarfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from rattle_stage.linked import build_linked, for_linux  # noqa: E402
+from rattle_stage.linked import Missing, build_linked, for_linux  # noqa: E402
 from rattle_stage.workspace import NotPortable  # noqa: E402
 
 
@@ -47,9 +47,28 @@ class LinkedTests(unittest.TestCase):
             "root", extra='[dependencies]\ntop = "1"\nmid = "1"\n')}, "root")
         self.assertEqual({x["crate"]: x["features"] for x in info["with"]}["low"], ["a", "b", "c", "default"])
 
-    def test_left_out(self):
-        top = '[features]\ndefault = ["x"]\nx = ["dep:gone"]\n[dependencies.gone]\nversion = "1"\noptional = true\n'
-        self.assertEqual(build_linked(group(top=top), "top")[1]["left_out"], ["dep:gone"])
+    def test_optional_crates(self):
+        top = '[features]\ndefault = ["x"]\nx = ["dep:more", "low?/b", "gone?/z"]\ny = ["dep:gone"]\n' \
+              '[dependencies]\nmore = {version = "1", optional = true}\ngone = {version = "1", optional = true}\nlow = "1"\n'
+        files, info = build_linked(group(top=top, more="", low="[features]\nb = []\n"), "top")
+        self.assertEqual({x["crate"]: x["features"] for x in info["with"]}, {"more": [], "low": ["b"]})
+        self.assertEqual(info["features"], ["default", "x"])
+        old = '[features]\ndefault = ["low/b"]\n[dependencies]\nlow = {version = "1", optional = true}\n'
+        self.assertEqual(build_linked(group(top=old, low="[features]\nb = []\n"), "top")[1]["features"], ["default", "low"])
+
+    def test_crates_that_only_tests_name(self):
+        extra = '[dev-dependencies]\nchecker = "1"\nunused = "1"\n'
+        crates = {("top", "1.0.0"): archive("top", extra=extra, files={"src/lib.rs": "#[cfg(test)]\nmod t { use checker::f; } // unused\n"})}
+        self.assertEqual(build_linked(crates, "top")[1]["tests_lack"], ["checker"])
+        files, info = build_linked(crates | group(checker=""), "top")
+        self.assertIn('test_deps = ["//job/deps/checker"]', files["BUILD.bazel"].decode())
+        self.assertNotIn('"//job/deps/checker"', files["BUILD.bazel"].decode().split("test_deps")[0])
+        self.assertTrue(info["with"][0]["only_tests"])
+        with self.assertRaises(Missing) as caught:
+            build_linked(group(top='[dependencies]\nlow = "1.2"\n'), "top")
+        self.assertEqual((caught.exception.package, caught.exception.requirement), ("low", "1.2"))
+        with self.assertRaises(NotPortable):
+            build_linked(crates | group(checker='[dependencies]\ntop = "1"\n'), "top")
 
     def test_refusals(self):
         for crates in (group(top='[dependencies]\nlow = "1"\n'),

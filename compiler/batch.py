@@ -132,13 +132,13 @@ def main(compiler, listing, shard, shards, folder, *flags):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(blob)
                 code, text, seconds = bazel(src, "//job:" + info["target"], row.get("limit", PER_CRATE))
-                (work / f"logs/{row['crate']}-{row['version']}.log").write_text(text, encoding="utf-8")
+                (work / f"logs/{row['crate']}-{row['version']}{row.get('tag', '')}.log").write_text(text, encoding="utf-8")
                 result = outcome.read(code, text)
             report = {**row, "status": result["status"], "goals": result.get("goals", [])[:20], "errors": result["errors"][:20],
                       "axioms": result.get("axioms", [])[:20], "features": info.get("features", []), "env": info.get("env", {}), "seconds": seconds,
                       "workspace_sha256": info.get("workspace_sha256", ""), "rattle_commit": COMMIT}
             if "with" in info:
-                report.update({"with": info["with"], "left_out": info["left_out"]})
+                report.update({"with": info["with"], "left_out": info["left_out"], "tests_lack": info["tests_lack"]})
             out.write(json.dumps(report) + "\n")
             out.flush()
             tally[report["status"]] = tally.get(report["status"], 0) + 1

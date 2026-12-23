@@ -79,13 +79,13 @@ def _starlark_list(items):
     return "[" + ", ".join(json.dumps(i) for i in items) + "]"
 
 
-def build_module(crate_archive, crate, version, layout="inside", rattle_path="/opt/rattle-src/rattle", links=None, features=None, name=None):
+def build_module(crate_archive, crate, version, layout="inside", rattle_path="/opt/rattle-src/rattle", links=None, features=None, name=None, test_links=()):
     """Return ({path: bytes}, info) that check the crate at R1.
 
     layout "inside": a package to place in Rattle's own workspace (the way Rattle's examples build), checked
     as //r5job:TARGET. layout "outside": a Bazel module of its own that names Rattle with local_path_override.
     linked.py sets up crates that need others: `links` maps each one's name in Cargo.toml to its Bazel label, and it
-    gives the features and the target's name too.
+    gives the features and the target's name too, and in `test_links` the labels of what only the crate's tests name.
     """
     if layout not in ("inside", "outside"):
         raise ValueError(layout)
@@ -152,6 +152,8 @@ def build_module(crate_archive, crate, version, layout="inside", rattle_path="/o
         f"    crate_features = {_starlark_list(features)},",
         "    const_eval = True,",  # the guide asks for it where a constant or static calls into the library
     ]
+    if test_links:
+        build.append(f"    test_deps = {_starlark_list(sorted(test_links))},")
     if env:
         build.append(f"    crate_env = {json.dumps(env, ensure_ascii=False)},")
     if root != "src/lib.rs":
