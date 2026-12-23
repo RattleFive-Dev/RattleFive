@@ -14,7 +14,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 10,232 crate versions run so far: 7,070 verified |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 12,763 crate versions run so far: 8,652 verified |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -90,6 +90,23 @@ rated "likely" or "possible" by the precheck. Those ran through Rattle
 project". The average share of a project's packages that are verified went from 2.1% to 4.6%. The list is in
 [`compiler/batch/2026-12-23-used.jsonl`](compiler/batch/2026-12-23-used.jsonl), and the results are in
 [`evidence/rattle-2026-12-23-used.jsonl`](evidence/rattle-2026-12-23-used.jsonl).
+
+## The crates that were still waiting
+
+Later on 23 December we ran every crate on the site that the precheck had rated "likely" or "possible" and that Rattle hadn't
+checked yet: 2,531 of them, 702 likely and 1,829 possible. Two more were left out because crates.io's index gave no
+checksum for them ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51331734607)):
+
+| Result | Crates |
+|---|---|
+| **Verified** | 1,582 |
+| Turned down | 751, 76 of them only because of the crate's own tests |
+| Passed, not counted | 115 |
+| No fair answer yet | 83 |
+
+331 of the 1,582 are small crates from one project, [RustUse](https://github.com/rustuse), whose names start with `use-`. Each crate had 90
+seconds. The list is in [`compiler/batch/2026-12-23-waiting.jsonl`](compiler/batch/2026-12-23-waiting.jsonl), and the results are in
+[`evidence/rattle-2026-12-23-waiting.jsonl`](evidence/rattle-2026-12-23-waiting.jsonl).
 
 ## Safety
 
