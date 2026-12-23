@@ -14,7 +14,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 9,613 crates run so far: 6,750 verified |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 10,232 crate versions run so far: 7,070 verified |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -70,6 +70,26 @@ other systems wasn't checked.
 Verified means that Rattle's compiler generated and checked proofs that the crate has no undefined behavior, whatever its
 input. The code may still panic, and this doesn't show that it computes the right answer. Turned down is a limit of Rattle's
 compiler at this commit, not a bug found in the crate.
+
+## The versions that projects use
+
+Projects often use an older version than the newest. So on 23 December we read the public `Cargo.lock` of 111 well-known Rust
+projects, such as Deno, uv, bat, Agave and Zebra. They use 15,690 versions of crates.io's packages. 269 had been checked. 12,325
+need other crates and 97 need others only on Windows, so Rattle 5 can't set them up yet. Of the 2,999 left, 619 were clean, in scope and
+rated "likely" or "possible" by the precheck. Those ran through Rattle
+([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51282034977)):
+
+| Result | Versions |
+|---|---|
+| **Verified** | 320, of 173 crates |
+| Turned down | 212, 35 of them only because of the crate's own tests |
+| Passed, not counted | 54 |
+| No fair answer yet | 33 |
+
+38 of the 320 are the version that the site's table lists, and count there. The rest show on each crate's page and under "Your
+project". The average share of a project's packages that are verified went from 2.1% to 4.6%. The list is in
+[`compiler/batch/2026-12-23-used.jsonl`](compiler/batch/2026-12-23-used.jsonl), and the results are in
+[`evidence/rattle-2026-12-23-used.jsonl`](evidence/rattle-2026-12-23-used.jsonl).
 
 ## Safety
 
