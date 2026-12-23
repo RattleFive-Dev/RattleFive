@@ -12,7 +12,7 @@ import hashlib, json, os, pathlib, shutil, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from rattle_stage import outcome, workspace  # noqa: E402
+from rattle_stage import linked, outcome, workspace  # noqa: E402
 from scanner.sources import CratesIO  # noqa: E402
 
 COMMIT = "3237c1496bb7566637d2bacf51c67d8c984d4e56"
@@ -22,31 +22,38 @@ STOP_AFTER = 4 * 3600     # no new crate is started after this
 sha = lambda b: hashlib.sha256(b).hexdigest()
 
 
-def unsafe_path(files):
-    """A path that could leave the package's folder or bring the crate's own build files to Bazel, if there is one."""
+def unsafe_path(files, ours=("BUILD.bazel",)):
+    """A path that could leave the package's folder or bring the crate's own build files to Bazel, if there is one.
+    `ours` has the build files that Rattle 5 wrote."""
     for path in files:
         parts = path.split("/")
         build = parts[-1].upper().startswith(("BUILD", "WORKSPACE", "MODULE")) and "." + parts[-1].rpartition(".")[2] != ".rs"
-        if path != "BUILD.bazel" and (build or path.lower().endswith((".bzl", ".bazel", ".bazelrc")) or "\\" in path
+        if path not in ours and (build or path.lower().endswith((".bzl", ".bazel", ".bazelrc")) or "\\" in path
                                       or any(x in ("", ".", "..") for x in parts)):
             return path
 
 
 def fetch(row):
-    """The crate's Bazel package, or why it can't be set up. The download has to match crates.io's hash."""
-    for wait in (2, 8, None):
-        try:
-            data = CratesIO.download(None, row["crate"], row["version"])
-            break
-        except OSError as e:
-            if wait is None:
-                return row, None, {"status": "error", "errors": [f"download failed: {e}"[:200]]}
-            time.sleep(wait)
-    if sha(data) != row["sha256"]:
-        return row, None, {"status": "error", "errors": ["the download's SHA-256 is not the one crates.io publishes"]}
+    """The crate's Bazel package, or why it can't be set up. Every download has to match crates.io's hash.
+    A row's `with` lists the other crates that it needs, down to the last one, and then all of them are set up together."""
+    archives = {}
+    for part in [row] + row.get("with", []):
+        for wait in (2, 8, None):
+            try:
+                data = archives[part["crate"], part["version"]] = CratesIO.download(None, part["crate"], part["version"])
+                break
+            except OSError as e:
+                if wait is None:
+                    return row, None, {"status": "error", "errors": [f"download failed: {e}"[:200]]}
+                time.sleep(wait)
+        if sha(data) != part["sha256"]:
+            return row, None, {"status": "error", "errors": ["the download's SHA-256 is not the one crates.io publishes"]}
     try:
-        package = workspace.build_module(data, row["crate"], row["version"], layout="inside")
-        bad = unsafe_path(package[0])
+        if "with" in row:
+            package = linked.build_linked(archives, row["crate"])
+        else:
+            package = workspace.build_module(data, row["crate"], row["version"], layout="inside")
+        bad = unsafe_path(package[0], package[1].get("build_files", ("BUILD.bazel",)))
         return (row, None, {"status": "not_portable", "errors": [f"has a file that Rattle 5 won't unpack: {bad}"[:200]]}) if bad else (row, package, None)
     except workspace.NotPortable as e:
         return row, None, {"status": "not_portable", "errors": [str(e)]}
@@ -130,6 +137,8 @@ def main(compiler, listing, shard, shards, folder, *flags):
             report = {**row, "status": result["status"], "goals": result.get("goals", [])[:20], "errors": result["errors"][:20],
                       "axioms": result.get("axioms", [])[:20], "features": info.get("features", []), "env": info.get("env", {}), "seconds": seconds,
                       "workspace_sha256": info.get("workspace_sha256", ""), "rattle_commit": COMMIT}
+            if "with" in info:
+                report.update({"with": info["with"], "left_out": info["left_out"]})
             out.write(json.dumps(report) + "\n")
             out.flush()
             tally[report["status"]] = tally.get(report["status"], 0) + 1

@@ -3,7 +3,7 @@ name: Check a batch of crates
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [try-dependencies]
     paths: [compiler/batch.py, compiler/batch/**, .github/workflows/check-batch.yml]
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
-          LIST: compiler/batch/2026-12-23-waiting.jsonl
+          LIST: compiler/batch/2026-12-23-linked.jsonl
         run: |
           python3 compiler/batch.py /tmp/compiler/rattle "$LIST" "$SHARD" 16 "$RUNNER_TEMP/work"
           df -h /

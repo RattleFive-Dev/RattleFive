@@ -79,11 +79,13 @@ def _starlark_list(items):
     return "[" + ", ".join(json.dumps(i) for i in items) + "]"
 
 
-def build_module(crate_archive, crate, version, layout="inside", rattle_path="/opt/rattle-src/rattle"):
+def build_module(crate_archive, crate, version, layout="inside", rattle_path="/opt/rattle-src/rattle", links=None, features=None, name=None):
     """Return ({path: bytes}, info) that check the crate at R1.
 
     layout "inside": a package to place in Rattle's own workspace (the way Rattle's examples build), checked
     as //r5job:TARGET. layout "outside": a Bazel module of its own that names Rattle with local_path_override.
+    linked.py sets up crates that need others: `links` maps each one's name in Cargo.toml to its Bazel label, and it
+    gives the features and the target's name too.
     """
     if layout not in ("inside", "outside"):
         raise ValueError(layout)
@@ -111,6 +113,7 @@ def build_module(crate_archive, crate, version, layout="inside", rattle_path="/o
 
     deps = manifest.get("dependencies", {}) if isinstance(manifest.get("dependencies"), dict) else {}
     required = [n for n, s in deps.items() if not (isinstance(s, dict) and s.get("optional"))]
+    required = [n for n in required if n not in (links or {})]
     if required:
         raise NotPortable(f"has required dependencies: {', '.join(sorted(required))}")
     optional = {n for n, s in deps.items() if isinstance(s, dict) and s.get("optional")}
@@ -136,15 +139,15 @@ def build_module(crate_archive, crate, version, layout="inside", rattle_path="/o
                     extra_srcs.append(target)
 
     env = cargo_env(pkg, lib, [b.decode("utf-8", errors="replace") for p, b in out.items() if p.endswith(".rs")])
-    name = bazel_name(crate)
-    features = default_features(manifest, optional)
+    name = name or bazel_name(crate)
+    features = default_features(manifest, optional) if features is None else sorted(features)
     build = [
         "# Written by Rattle 5. Nothing here comes from the crate's own build files.",
         f'load({json.dumps(rules)}, "rattle_library")',
         "",
         "rattle_library(",
         f"    name = {json.dumps(name)},",
-        f'    deps = [{json.dumps(std)}],',
+        f'    deps = {_starlark_list([std] + sorted((links or {}).values()))},',
         f"    crate_edition = {json.dumps(edition)},",
         f"    crate_features = {_starlark_list(features)},",
         "    const_eval = True,",  # the guide asks for it where a constant or static calls into the library

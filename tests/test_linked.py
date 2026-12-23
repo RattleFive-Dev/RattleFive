@@ -1,0 +1,70 @@
+import io
+import pathlib
+import sys
+import tarfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from rattle_stage.linked import build_linked, for_linux  # noqa: E402
+from rattle_stage.workspace import NotPortable  # noqa: E402
+
+
+def archive(crate, version="1.0.0", extra="", files=()):
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for path, text in {"Cargo.toml": f'[package]\nname = "{crate}"\nversion = "{version}"\nedition = "2021"\n{extra}',
+                           "src/lib.rs": "pub fn f() {}\n", **dict(files)}.items():
+            entry = tarfile.TarInfo(f"{crate}-{version}/{path}")
+            entry.size = len(text.encode())
+            tar.addfile(entry, io.BytesIO(text.encode()))
+    return out.getvalue()
+
+
+def group(**crates):
+    return {(c.replace("_", "-"), "1.0.0"): archive(c.replace("_", "-"), extra=x) for c, x in crates.items()}
+
+
+class LinkedTests(unittest.TestCase):
+    def test_conditions(self):
+        for target, answer in (("cfg(windows)", False), ("cfg(unix)", True), ("cfg(not(windows))", True), ("x86_64-pc-windows-gnu", False),
+                               ('cfg(all(unix, not(target_os = "macos")))', True), ('cfg(any(target_os="linux", target_os="android"))', True),
+                               ('cfg(target_arch = "wasm32")', False), ("cfg(any())", False)):
+            self.assertEqual(for_linux(target), answer, target)
+
+    def test_a_chain(self):
+        files, info = build_linked(group(top='[dependencies]\nmid-dle = "1"\n', mid_dle='[dependencies.low]\nversion = "1"\n', low=""), "top")
+        self.assertIn('"//job/deps/mid_dle"', files["BUILD.bazel"].decode())
+        self.assertNotIn("low", files["BUILD.bazel"].decode())
+        self.assertIn('"//job/deps/low"', files["deps/mid_dle/BUILD.bazel"].decode())
+        self.assertIn("deps/low/src/lib.rs", files)
+        self.assertEqual([x["crate"] for x in info["with"]], ["low", "mid-dle"])
+
+    def test_features(self):
+        low = '[features]\ndefault = ["a"]\na = []\nb = []\nc = []\n'
+        top = '[features]\ndefault = ["low/c"]\n[dependencies.low]\nversion = "1"\ndefault-features = false\nfeatures = ["b"]\n'
+        self.assertEqual(build_linked(group(top=top, low=low), "top")[1]["with"][0]["features"], ["b", "c"])
+        files, info = build_linked(group(top=top, mid='[dependencies]\nlow = "1"\n', low=low) | {("root", "1.0.0"): archive(
+            "root", extra='[dependencies]\ntop = "1"\nmid = "1"\n')}, "root")
+        self.assertEqual({x["crate"]: x["features"] for x in info["with"]}["low"], ["a", "b", "c", "default"])
+
+    def test_left_out(self):
+        top = '[features]\ndefault = ["x"]\nx = ["dep:gone"]\n[dependencies.gone]\nversion = "1"\noptional = true\n'
+        self.assertEqual(build_linked(group(top=top), "top")[1]["left_out"], ["dep:gone"])
+
+    def test_refusals(self):
+        for crates in (group(top='[dependencies]\nlow = "1"\n'),
+                       group(top='[dependencies]\nlow = "1"\n', low='[dependencies]\ntop = "1"\n'),
+                       group(top='[dependencies]\nlow = "1"\n', low="[lib]\nproc-macro = true\n"),
+                       group(top='[dependencies]\nlow = "1"\n', low='[lib]\nname = "std"\n'),
+                       group(top='[dependencies]\nlow = {version = "1", features = ["none"]}\n', low="")):
+            with self.assertRaises(NotPortable):
+                build_linked(crates, "top")
+
+    def test_no_build_file_of_its_own(self):
+        with self.assertRaises(NotPortable):
+            build_linked({("top", "1.0.0"): archive("top", files={"src/lib.rs": 'const A: &str = include_str!("../deps/low/BUILD.bazel");',
+                                                                  "deps/low/BUILD.bazel": "x"})}, "top")
+
+
+if __name__ == "__main__":
+    unittest.main()
