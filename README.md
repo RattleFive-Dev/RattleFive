@@ -14,7 +14,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 404 crates run so far: 249 verified |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 1,404 crates run so far: 934 verified |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -25,24 +25,25 @@ Run on GitHub's machines on 22 December 2026 with the compiler from this repo's 
 went in unchanged. First came four crates by hand ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849)):
 `adler2` 2.0.1 and `equivalent` 1.0.3 were verified, `rand_core` 0.10.1 and `itoa` 1.0.19 were turned down.
 
-Then came the 400 most downloaded crates that the precheck rated "likely" and that were still waiting for a check
-([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51131908687)). Some failed because our build file lacked a
-setting, and one ran out of time, so we fixed the build file and ran 36 of them again
-([rerun](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51212003365)). Where the 400 stand now:
+Then came the 1,400 most downloaded crates that the precheck rated "likely" and that were still waiting for a check: 400 on
+22 December ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51131908687), with 36 of them
+[run again](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51212003365) after we fixed our build file) and the
+next 1,000 on 23 December ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51221662064)).
 
-| Result | Crates | What it means |
-|---|---|---|
-| **Verified** | 247 | The compiler passed the crate with all its default features |
-| Turned down | 98 | It uses something that Rattle's compiler doesn't take at this commit. In at least 15, only the crate's own tests do |
-| Passed, not counted | 23 | It passed, but with some default features left out, because they need another crate |
-| Passed, not counted | 15 | It passed, but has no functions of its own to prove anything about |
-| Passed, not counted | 8 | It passed, but it only points to a program that it bundles (`protoc`), which nothing here checked |
-| No fair answer yet | 9 | It needs another crate, or its tests need an optional feature, and our build file has neither |
+| Result | First 400 | Next 1,000 | Total | What it means |
+|---|---|---|---|---|
+| **Verified** | 247 | 685 | 932 | The compiler passed the crate with all its default features |
+| Turned down | 98 | 208 | 306 | It uses something that Rattle's compiler doesn't take at this commit. In 53 of them, only the crate's own tests do |
+| Passed, not counted | 23 | 46 | 69 | It passed, but with some default features left out, because they need another crate |
+| Passed, not counted | 15 | 43 | 58 | It passed, but has no functions of its own to prove anything about |
+| Passed, not counted | 8 | 2 | 10 | It passed, but it points to files that ship beside the code, which nothing here checked |
+| No fair answer yet | 9 | 16 | 25 | It needs another crate, a setting or an optional feature that our build file lacks |
 
-So the compiler passed 293 of the 400, and we count 247. Every crate, with its hash and the compiler's first error, is in
-[`evidence/rattle-2026-12-22.jsonl`](evidence/rattle-2026-12-22.jsonl), and the second run is in
-[`evidence/rattle-2026-12-23-rerun.jsonl`](evidence/rattle-2026-12-23-rerun.jsonl), which replaces the first for those 36.
-The groups come from reading each crate's manifest and source with a script, so a few crates could belong in another one.
+So the compiler passed 1,069 of the 1,400, and we count 932. Every crate, with its hash and the compiler's first error, is
+in [`evidence/`](evidence): `rattle-2026-12-22.jsonl`, `rattle-2026-12-23-rerun.jsonl` (which replaces it for those 36) and
+`rattle-2026-12-23.jsonl`. [`compiler/sort_results.py`](compiler/sort_results.py) sorts them by reading each crate's manifest
+and source, so a few crates could belong in another group. Everything was built for 64-bit Linux, so code that is only for
+other systems wasn't checked.
 
 Verified means that Rattle's compiler generated and checked proofs that the crate has no undefined behavior, whatever its
 input. The code may still panic, and this doesn't show that it computes the right answer. Turned down is a limit of Rattle's
