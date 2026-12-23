@@ -14,7 +14,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | First crates checked: 2 verified, 2 turned down |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 404 crates run so far: 226 verified |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -22,14 +22,24 @@ verify a crate. A flag from the scan means a person should look closer; it isn't
 ## First Rattle results
 
 Run on GitHub's machines on 22 December 2026 with the compiler from this repo's releases. Each crate's published source
-went in unchanged. [The run and its logs](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849) are public.
+went in unchanged. First came four crates by hand ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849)):
+`adler2` 2.0.1 and `equivalent` 1.0.3 were verified, `rand_core` 0.10.1 and `itoa` 1.0.19 were turned down.
 
-| Crate | Result |
-|---|---|
-| `adler2` 2.0.1 | **Verified** |
-| `equivalent` 1.0.3 | **Verified** |
-| `rand_core` 0.10.1 | Turned down. The compiler couldn't find an impl that `src/unwrap_err.rs` relies on. |
-| `itoa` 1.0.19 | Turned down. It turns a raw pointer to one slice type into another, among other things the compiler doesn't take. |
+Then came the 400 most downloaded crates that the precheck rated "likely" and that were still waiting for a check
+([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51131908687)):
+
+| Result | Crates | What it means |
+|---|---|---|
+| **Verified** | 224 | The compiler passed the crate with all its default features |
+| Turned down | 94 | It uses something that Rattle's compiler doesn't take at this commit |
+| Passed, not counted | 24 | It passed, but with some default features left out |
+| Passed, not counted | 15 | It passed, but has no functions of its own to prove anything about |
+| Our setup | 42 | It failed, and the cause may be our build file: a missing setting or feature. To be run again |
+| No answer | 1 | Stopped after 10 minutes |
+
+So the compiler passed 263 of the 400, and we count 224. Every crate, with its hash and the compiler's first error, is in
+[`evidence/rattle-2026-12-22.jsonl`](evidence/rattle-2026-12-22.jsonl). The groups come from reading each crate's manifest
+and source with a script, so a few crates could belong in another one.
 
 Verified means that Rattle's compiler generated and checked proofs that the crate has no undefined behavior, whatever its
 input. The code may still panic, and this doesn't show that it computes the right answer. Turned down is a limit of Rattle's
