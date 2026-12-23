@@ -1,5 +1,6 @@
 import pathlib
 import sys
+import re
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -18,6 +19,9 @@ class SortTests(unittest.TestCase):
         self.assertEqual(self.group("verified", FN), "verified")
         self.assertEqual(self.group("verified", FN, log="Build completed successfully"), "no answer")
         self.assertEqual(self.group("verified", FN, log=PASS + "trusts an axiom"), "no answer")
+        named = re.sub(r"job([:/])\w+", r"job\1axiom", PASS)  # a crate called axiom
+        self.assertEqual(self.group("verified", FN, log=named), "verified")
+        self.assertEqual(self.group("verified", FN, log=named + "trusts an axiom"), "no answer")
         self.assertEqual(self.group("verified", "pub trait T { fn f(); }\n#[cfg(test)]\nmod t { fn g() {} }"), "no functions")
         self.assertEqual(self.group("verified", FN, tier="empty"), "no functions")
         self.assertEqual(self.group("verified", '#![cfg(all(target_os = "windows", target_arch = "aarch64"))]\n' + FN), "no functions")

@@ -100,7 +100,8 @@ def group(result, log, files, tier):
         return "no answer", notes
     if status == "verified":
         name = re.search(r"Target //job:(\S+) up-to-date", log)
-        if not name or f"bazel-bin/job/{name[1]}.tests.theorem" not in log or re.search(r"\baxiom|unproved|error:", log):
+        said = re.sub(rf"(?:job:|bazel-bin/job/){re.escape(name[1])}\b", "", log) if name else log  # a crate's name can hold these words
+        if not name or f"bazel-bin/job/{name[1]}.tests.theorem" not in log or re.search(r"\baxiom|unproved|error:", said):
             return "no answer", notes  # a pass has to name its theorem and nothing it takes on trust
         root = (manifest.get("lib") or {}).get("path", "src/lib.rs")
         if tier == "empty" or not functions(sources) or switched_off(sources.get(root, "")):
