@@ -14,7 +14,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 1,404 crates run so far: 934 verified |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 9,613 crates run so far: 6,750 verified |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -31,28 +31,33 @@ machines. One visitor can ask for 6 new checks an hour. The program counts them 
 
 ## First Rattle results
 
-Run on GitHub's machines on 22 December 2026 with the compiler from this repo's releases. Each crate's published source
+Run on GitHub's machines on 22 and 23 December 2026 with the compiler from this repo's releases. Each crate's published source
 went in unchanged. First came four crates by hand ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849)):
 `adler2` 2.0.1 and `equivalent` 1.0.3 were verified, `rand_core` 0.10.1 and `itoa` 1.0.19 were turned down.
 
-Then came the 1,400 most downloaded crates that the precheck rated "likely" and that were still waiting for a check: 400 on
+Then came every crate that the precheck had rated "likely" and that was still waiting for a check, most downloaded first: 400 on
 22 December ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51131908687), with 36 of them
 [run again](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51212003365) after we fixed our build file) and the
-next 1,000 on 23 December ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51221662064)).
+next 1,000 on 23 December ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51221662064)). The other 8,209 followed the
+same day ([run](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51250376957)). Two of its sixteen machines were lost partway
+through, so their crates were run again ([one](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51257652978),
+[two](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51261084246)) with
+time limits. `big-tuple` and `auto-currying` hit theirs, so they have no answer. Two more crates were left out because
+crates.io's index no longer has them.
 
-| Result | First 400 | Next 1,000 | Total | What it means |
-|---|---|---|---|---|
-| **Verified** | 247 | 685 | 932 | The compiler passed the crate with all its default features |
-| Turned down | 98 | 208 | 306 | It uses something that Rattle's compiler doesn't take at this commit. In 53 of them, only the crate's own tests do |
-| Passed, not counted | 23 | 46 | 69 | It passed, but with some default features left out, because they need another crate |
-| Passed, not counted | 15 | 43 | 58 | It passed, but has no functions of its own to prove anything about |
-| Passed, not counted | 8 | 2 | 10 | It passed, but it points to files that ship beside the code, which nothing here checked |
-| No fair answer yet | 9 | 16 | 25 | It needs another crate, a setting or an optional feature that our build file lacks |
+| Result | First 400 | Next 1,000 | Other 8,209 | Total | What it means |
+|---|---|---|---|---|---|
+| **Verified** | 247 | 685 | 5,816 | 6,748 | The compiler passed the crate with all its default features |
+| Turned down | 98 | 208 | 947 | 1,253 | It uses something that Rattle's compiler doesn't take at this commit. In 206 of them, only the crate's own tests do |
+| Passed, not counted | 23 | 46 | 169 | 238 | It passed, but with some default features left out, because they need another crate |
+| Passed, not counted | 15 | 43 | 1,168 | 1,226 | It passed, but has no functions of its own to prove anything about |
+| Passed, not counted | 8 | 2 | 26 | 36 | It passed, but it points to files that ship beside the code, which nothing here checked |
+| No fair answer yet | 9 | 16 | 83 | 108 | It needs another crate, a setting or an optional feature that our build file lacks, or its published files are incomplete, or it was stopped |
 
-So the compiler passed 1,069 of the 1,400, and we count 932. Every crate, with its hash and the compiler's first error, is
-in [`evidence/`](evidence): `rattle-2026-12-22.jsonl`, `rattle-2026-12-23-rerun.jsonl` (which replaces it for those 36) and
-`rattle-2026-12-23.jsonl`. [`compiler/sort_results.py`](compiler/sort_results.py) sorts them by reading each crate's manifest
-and source, so a few crates could belong in another group. Everything was built for 64-bit Linux, so code that is only for
+So the compiler passed 8,248 of the 9,609, and we count 6,748. Every crate, with its hash and the compiler's first error, is
+in [`evidence/`](evidence): `rattle-2026-12-22.jsonl`, `rattle-2026-12-23-rerun.jsonl` (which replaces it for those 36),
+`rattle-2026-12-23.jsonl` and `rattle-2026-12-23-rest.jsonl`. [`compiler/sort_results.py`](compiler/sort_results.py) sorts them by
+reading each crate's manifest and source, so a few crates could belong in another group. Everything was built for 64-bit Linux, so code that is only for
 other systems wasn't checked.
 
 Verified means that Rattle's compiler generated and checked proofs that the crate has no undefined behavior, whatever its
