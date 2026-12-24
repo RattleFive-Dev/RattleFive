@@ -1,6 +1,7 @@
 // The table of every crate, a page for each one, and the box that takes a link. The address after # says what is shown:
 //   (nothing) the live scan   #/all?q=…   the table   #/crate/NAME, #/repo/OWNER/NAME   one page   #/check/crate:NAME   a check under way
-//   #/project   what we know about the packages in a visitor's Cargo.lock   #/holders   votes on what is checked next (holders.js)
+//   #/python, #/javascript, #/agents   the other languages and AI agents (packages.js)
+//   #/project   what we know about the packages in a visitor's lock file   #/holders   votes on what is checked next (holders.js)
 (() => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -99,7 +100,7 @@
 
   // ---------- one page ----------
   function frame(...parts) {
-    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : back === "#/holders" ? "← Holders" : "← All crates"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
+    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : back === "#/holders" ? "← Holders" : /^#\/(python|javascript)/.test(back) ? "← " + packages.LANGS[langOf(back)][0] : "← Rust"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
   }
   const SAYS = {
     verified: () => "Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
@@ -164,22 +165,24 @@
   function finished(e) {
     location.replace(e.ids.length === 1 ? (e.kind === "crate" ? pageOfId("", "crate", e.name) : pageOfId(e.ids[0].split(" › ")[0], e.ids[0].includes(" › ") ? "table" : "repo")) : hashOf({ ...START, q: e.name }));
   }
-  function arrive(e) {                                     // one repository can hold several crates: then the table lists them
+  function arrive(e) {
+    if (packages.LANGS[e.kind]) return location.replace(packages.pageOf(e.kind, e.ids[0] || e.name));
+                                     // one repository can hold several crates: then the table lists them
     if (e.kind === "repo" && (e.ids.length !== 1 || e.ids[0].includes(" › "))) location.replace(hashOf({ ...START, q: e.name })); else finished(e);
   }
-  async function submit(text) {
+  async function submit(text, language) {
     const mine = ++turn; let r;
-    try { r = await ask("api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: text }) }); } catch (e) { r = { ok: false, body: {} }; }
+    try { r = await ask("api/check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ target: text, language }) }); } catch (e) { r = { ok: false, body: {} }; }
     if (mine !== turn) return;
     if (!r.ok) return frame(el("h2", null, text.slice(0, 80)), trouble(r.body.error));
     if (r.body.state === "done") return arrive(r.body);
     location.hash = "#/check/" + r.body.key;
   }
   function draw(e) {
-    const steps = el("ol", "steps"), waiting = e.state === "waiting", failed = e.state === "failed";
+    const steps = el("ol", "steps"), other = !!packages.LANGS[e.kind], waiting = e.state === "waiting", failed = e.state === "failed";
     if (failed) steps.append(stage("Not checked", "bad", e.note));
     else steps.append(stage("In line", waiting ? "wait now" : "good", waiting ? e.note || (e.place > 1 ? `${e.place - 1} ahead of it` : "next") : "done"),
-                      stage("Scan", waiting ? "wait" : "wait now", waiting ? "looks for signs of malware" : "reading its files now"));
+                      stage(other ? "Read" : "Scan", waiting ? "wait" : "wait now", waiting ? other ? "looks for what it can reach, and what's new since the release before" : "looks for signs of malware" : "reading its files now"));
     const more = el("p", "links"), live = link("#/", "Watch the live scan"); if (!failed) more.append(live);
     frame(el("h2", null, e.name), el("p", "says", failed ? "" : "We read the code. We never run it. This page shows the answer as soon as it's in."), steps, more);
   }
@@ -189,7 +192,7 @@
       let r; try { r = await ask("api/check?key=" + encodeURIComponent(key)); } catch (e) { r = null; }
       if (mine !== turn) return;
       if (r && r.ok) { if (r.body.state === "done") return arrive(r.body); draw(r.body); if (r.body.state === "failed") return; }
-      else if (r && r.code === 404) { const name = key.replace(/^\w+:/, ""); return one(key.startsWith("repo:") ? "repo" : "crate", name); }
+      else if (r && r.code === 404) { const name = key.replace(/^\w+:/, ""), lang = key.split(":")[0]; if (packages.LANGS[lang]) return packages.one(lang, name); return one(key.startsWith("repo:") ? "repo" : "crate", name); }
       poll = setTimeout(look, 1500);
     };
     look();
@@ -204,12 +207,16 @@
     const lock = readLock(text);
     if (!lock.packages.length) {
       return drop(/^\[(package|workspace|dependencies)\]/m.test(text) ? "That looks like Cargo.toml. We need Cargo.lock, which sits next to it." :
-        lock.left ? "None of the packages in that file come from crates.io, so there's nothing to look up." : "That doesn't look like a Cargo.lock file.");
+        lock.left ? "None of the packages in that file come from crates.io, PyPI or npm, so there's nothing to look up." : "We couldn't find a list of packages in that. It takes Cargo.lock, package-lock.json, poetry.lock, uv.lock or requirements.txt.");
     }
     const mine = ++turn; let r;
-    try { r = await ask("api/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ packages: lock.packages }) }); } catch (e) { r = { ok: false, body: {} }; }
+    try { r = await ask("api/project", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ packages: lock.packages, language: lock.language }) }); } catch (e) { r = { ok: false, body: {} }; }
     if (mine !== turn) return;
     if (!r.ok) return drop(r.body.error || "The site didn't answer. Try again in a moment.", text);
+    if (lock.language !== "rust") {
+      project = { name, left: lock.left, language: lock.language, rows: lock.packages.map(([crate, version], i) => ({ crate, version, had: r.body.packages[i], group: r.body.packages[i] ? r.body.packages[i].result : "unknown" })) };
+      return report();
+    }
     const rows = lock.packages.map(([crate, version], i) => {
       const had = r.body.packages[i]; return { crate, version, had, group: !had ? "unknown" : had.version === version ? had.result : "other" };
     });
@@ -217,23 +224,24 @@
   }
   async function take(file) {
     if (!file) return;
-    if (file.size > 5e6) return drop("That file is too big to be a Cargo.lock.");
+    if (file.size > 5e6) return drop("That file is too big for this page.");
     open(await file.text(), "Your project");
   }
   function page(...parts) { book.dataset.view = "project"; const p = el("div", "one project"); p.append(...parts); book.replaceChildren(p); book.scrollTop = 0; }
   function drop(problem, pasted = "") {                                   // the form that takes the file
     const zone = el("label", "zone"), file = el("input"), text = el("textarea"), look = el("button", "go", "Look them up"), example = el("button", "go", "Try it with tokio"), row = el("p", "links");
     file.type = "file"; file.id = "lock-file"; file.addEventListener("change", () => take(file.files[0]));
-    zone.append(file, el("b", null, "Choose your Cargo.lock"), el("span", null, "or drop it on this page"));
-    text.id = "lock-text"; text.placeholder = "Or paste what's in it here"; text.setAttribute("aria-label", "The contents of Cargo.lock"); text.spellcheck = false; text.value = pasted;
+    zone.append(file, el("b", null, "Choose your lock file"), el("span", null, "or drop it on this page"));
+    text.id = "lock-text"; text.placeholder = "Or paste what's in it here"; text.setAttribute("aria-label", "The contents of your lock file"); text.spellcheck = false; text.value = pasted;
     look.type = example.type = "button"; look.addEventListener("click", () => open(text.value, "Your project"));
     example.addEventListener("click", async () => { const mine = ++turn; try { const r = await fetch("example.lock"); if (!r.ok) throw 0; const t = await r.text(); if (mine === turn) open(t, "tokio 1.55.0"); } catch (e) { if (mine === turn) drop("The site didn't answer. Try again in a moment."); } });
     row.append(look, example);
     const warn = problem ? [el("p", "problem", problem)] : []; if (problem) warn[0].setAttribute("role", "alert");
-    page(el("h2", null, "Check your project"), el("p", "says", "See which of the packages your Rust project uses are verified. Cargo.lock lists them all, and it sits next to your Cargo.toml."),
-      ...warn, zone, text, row, el("p", "says small", "Your browser reads the file. It sends us only the names and versions of packages from crates.io, and we don't keep them."));
+    page(el("h2", null, "Check your project"), el("p", "says", "See what we know about every package your project uses. For Rust we need Cargo.lock. For Python, poetry.lock, uv.lock or requirements.txt. For JavaScript, package-lock.json."),
+      ...warn, zone, text, row, el("p", "says small", "Your browser reads the file. It sends us only the names and versions of packages from crates.io, PyPI and npm, and we don't keep them."));
   }
   function report() {
+    if (project.language) return packages.report(project, () => { project = null; drop(); });
     const { name, rows, left } = project, count = {}, total = rows.length;
     for (const r of rows) count[r.group] = (count[r.group] || 0) + 1;
     const shown = GROUPS.filter(([k]) => count[k]), yes = count.verified || 0, title = `${num(yes)} of ${num(total)} package${total === 1 ? "" : "s"} verified`;
@@ -279,17 +287,26 @@
   addEventListener("drop", (e) => { book.classList.remove("over"); if (here()) { e.preventDefault(); take(e.dataTransfer.files[0]); } });
 
   const holders = makeHolders({ el, link, num, human, ask, label, trouble, submit, take: (...parts) => page(...parts) });
+  const packages = makePackages({ el, link, num, human, ask, trouble, submit, frame, page, day, stage, route: () => route(), holders: () => holders });
+  const langOf = (h) => (h.match(/^#\/(python|javascript)\b/) || [])[1];
 
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders)\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|python|javascript|agents)\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
-    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes], ["v-project", mine], ["v-holders", votes]]) {
-      $(id).classList.toggle("on", on); if (on) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
+    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes && !lang && !robots], ["v-python", lang === "python"], ["v-javascript", lang === "javascript"], ["v-agents", robots], ["v-project", mine], ["v-holders", votes]]) {
+      $(id).classList.toggle("on", on); if (on) { $(id).setAttribute("aria-current", "page"); const row = $(id).parentNode; if (row.scrollWidth > row.clientWidth) row.scrollLeft = $(id).offsetLeft - row.offsetLeft - 40; } else $(id).removeAttribute("aria-current");
     }
     document.title = "Rattle 5 · repository verifier";
+    packages.stop();
     if (live) { turn++; return; }
+    if (robots) { turn++; return packages.agents(); }
+    if (langOf(h)) {
+      turn++; const rest = h.slice(2 + lang.length);
+      if (rest.startsWith("/") && rest.length > 1) { if (langOf(back) !== lang) back = "#/" + lang; return packages.one(lang, rest.slice(1).split("/").map(part).join("/")); }
+      packages.list(lang, rest.slice(rest.indexOf("?") < 0 ? rest.length : rest.indexOf("?") + 1)); back = h; return;
+    }
     if (mine) return own();
     if (votes) { turn++; back = "#/holders"; document.title = "Holders · Rattle 5"; return holders.show(); }
     if (h.startsWith("#/all")) {
@@ -302,10 +319,11 @@
   }
 
   let typing = null;
-  box.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => show({ q: box.value.trim() }, !location.hash.startsWith("#/all")), 220); });
+  box.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => find(box.value.trim(), !/^#\/(all|python(?!\/)|javascript(?!\/))/.test(location.hash)), 220); });
+  const find = (q, step = true) => { const lang = langOf(location.hash); if (lang) packages.search(lang, q, step); else show({ q }, step); };
   $("find").addEventListener("submit", (e) => {
-    e.preventDefault(); clearTimeout(typing); const text = box.value.trim(); if (!text) return show({ q: "" });
-    if (/[/:]/.test(text)) submit(text); else show({ q: text });          // a link goes straight to its answer
+    e.preventDefault(); clearTimeout(typing); const text = box.value.trim(); if (!text) return find("");
+    if (/[/:]/.test(text) && !/^@[\w.~-]+\/[\w.~-]*$/.test(text)) submit(text); else find(text);          // a link goes straight to its answer
   });
   addEventListener("hashchange", route);
   fetch("api/crates?page=1").then((r) => r.json()).then((d) => { $("v-count").textContent = num(d.total); }).catch(() => {});

@@ -1,7 +1,8 @@
 # Rattle 5
 
 Rattle 5 reads published Rust crates, looks for signs of malware, and works out which ones could go through
-[Rattle](https://github.com/anthropics/rattle), Anthropic's language for code that comes with a checked proof.
+[Rattle](https://github.com/anthropics/rattle), Anthropic's language for code that comes with a checked proof. It also reads Python and
+JavaScript packages and shows what they can reach, and AI agents can ask it about a package before they install one.
 
 Live: [rattlefive.com](https://rattlefive.com) · X: [@rattle5ive](https://x.com/rattle5ive)
 
@@ -15,6 +16,8 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
 | Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 12,763 crate versions run so far: 8,652 verified |
+| Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
+| AI agents | An MCP server that answers questions about packages in all three languages | Live |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
@@ -29,11 +32,54 @@ Paste a GitHub link or a crate's name into the search box and you get the result
 scans it and prechecks it, usually within a minute or two. The Rattle check isn't part of that: those run in batches on GitHub's
 machines. One visitor can ask for 6 new checks an hour. The program counts them by address, in memory only.
 
+## Python and JavaScript
+
+[rattlefive.com/#/python](https://rattlefive.com/#/python) and [rattlefive.com/#/javascript](https://rattlefive.com/#/javascript) list
+the packages from PyPI and npm that we've read. For each one you see whether its code can use the network, read or write files, start other
+programs, read environment variables, look up details of the computer, build code as it runs, or run something when it's installed,
+with the file and line. We also read the release before it and mark what's new, because a new release that suddenly
+reaches further is worth a look. Known security reports come from [OSV](https://osv.dev).
+
+| Result | What it means |
+|---|---|
+| Keeps to itself | We found nothing that reaches outside the package, and it uses no other packages |
+| Relies on others | The same, but it uses other packages, which may reach further |
+| Reaches out | It reaches outside itself. That's normal for many packages. Check that the list fits what the package is for |
+| Can't tell | It has compiled code or does something that this check can't follow |
+| Flagged | A person should look closer |
+
+This is our own reading of the source. It isn't Rattle and it isn't a proof, so none of these packages is called verified. Code can be
+written to hide what it does, and some of that will get past it. The check never runs a package.
+
+It works through the 10,000 most used packages of each language and then watches for new releases. The lists come from
+[top-pypi-packages](https://github.com/hugovk/top-pypi-packages) and [npm-high-impact](https://github.com/wooorm/npm-high-impact). You can
+ask for any other package in the search box.
+
+## For AI agents
+
+Coding agents add packages on their own. This lets yours ask first, with no sign-in:
+
+```
+claude mcp add --transport http rattle5 https://rattlefive.com/mcp
+```
+
+Other apps take `https://rattlefive.com/mcp` as a remote MCP server.
+
+| Tool | What it does |
+|---|---|
+| `check_package` | What we know about one Rust, Python or JavaScript package. If we haven't read it, it's read then |
+| `check_project` | Looks up to 300 packages at the versions a project uses |
+| `find_packages` | Searches by name and result |
+
+Answers are in our own words and never pass on text that a package's author wrote, because an agent could take that for an instruction.
+New checks count toward the same 6 an hour as on the site. Looking up what's already there doesn't.
+
 ## Check your project
 
 [rattlefive.com/#/project](https://rattlefive.com/#/project) takes a Rust project's `Cargo.lock` and shows which of its packages are
-verified, turned down or not checked yet, at the exact versions it uses. The browser reads the file and sends only the names
-and versions of packages from crates.io. Your own packages, and those from git or a private registry, are counted but not sent.
+verified, turned down or not checked yet, at the exact versions it uses. For Python it takes `poetry.lock`, `uv.lock` or
+`requirements.txt`, and for JavaScript `package-lock.json`, and shows what the packages can reach. The browser reads the file and sends only the names
+and versions of packages from crates.io, PyPI or npm. Packages that the file says are your own, or come from git or a private registry, are counted but not sent.
 The site doesn't keep the list. Each package was checked on its own, so this doesn't prove that a whole project is safe.
 
 ## Holders choose what gets checked next
@@ -43,8 +89,8 @@ round. We count a round when we're about to run a batch, and the top 20 go into 
 part in the result. You can vote for packages that the scan didn't flag and the precheck rated "likely" or "possible", and that
 Rattle hasn't run yet.
 
-Holders' scans go ahead of other visitors', with 30 new checks an hour. They can also line up the packages of a `Cargo.lock` that we haven't
-scanned, 30 at a time. A package that holders picked says so on its page. Everything else on the site stays open to everyone.
+Holders' scans go ahead of other visitors', with 30 new checks an hour. They can also line up the packages of a project that we haven't
+read, in any of the three languages, 30 at a time. A package that holders picked says so on its page. Everything else on the site stays open to everyone.
 
 To sign in, you sign a short text in Phantom, and the server reads the wallet's RFIVE balance from a public Solana server. Nothing in
 the code makes, asks for or sends a transaction. Your address is stored with your votes until the round is counted, because
@@ -125,9 +171,10 @@ seconds. The list is in [`compiler/batch/2026-12-23-waiting.jsonl`](compiler/bat
 
 ## Safety
 
-- A crate's code is never run. The scan, the precheck and Repair only read it, in memory, and never unpack it to disk.
+- A package's code is never run, in any language. The scan, the precheck, Repair and the Python and JavaScript check only read it, in memory, and never unpack it to disk.
 - The Rattle check compiles and proves a crate on a separate machine. It doesn't run it.
-- The precheck parses each crate in a separate process with a time limit and an empty environment.
+- The precheck parses each crate in a separate process with a time limit and an empty environment. Each Python and JavaScript package is
+  also read in a process of its own, with limits on time and, on Linux, memory.
 - Flagged crates never move on to the later stages.
 - Rattle is a research preview. Its README says it isn't security audited and shouldn't be used to verify untrusted
   or malicious code.
@@ -141,7 +188,7 @@ pip install cryptography
 python server.py
 ```
 
-Then open http://127.0.0.1:8787. It starts scanning at once, using crates.io, the GitHub API and
+Then open http://127.0.0.1:8787. It starts scanning at once, using crates.io, PyPI, npm, the GitHub API and
 [OSV](https://osv.dev). It keeps its results in `data/registry.db`.
 
 | Option | Meaning |
@@ -150,6 +197,7 @@ Then open http://127.0.0.1:8787. It starts scanning at once, using crates.io, th
 | `--pace 0.12` | Seconds between the files shown on the page |
 | `--db PATH` | Keep the registry somewhere else |
 | `--no-precheck` | Leave out the precheck and Repair |
+| `--no-packages` | Read Python and JavaScript packages only when someone asks for one |
 | `--public` | Limit how many new checks each visitor can ask for, and take a GitHub token only from the environment. The web server in front has to set `X-Real-IP` |
 
 GitHub allows 60 API requests an hour without a token. Set `GITHUB_TOKEN` to raise that. A read-only token with no
@@ -184,7 +232,9 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
 | `scanner/holders.py`, `web/holders.js` | Holders' sign-in and votes |
 | `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |
-| `web/lock.js`, `web/example.lock` | Reads a `Cargo.lock` in the browser, and tokio's as an example |
+| `reach/` | The Python and JavaScript check: `python.py` and `javascript.py` read the code, `worker.py` goes through the packages |
+| `agents.py` | The MCP server for AI agents |
+| `web/lock.js`, `web/example.lock` | Reads a project's lock file in the browser, and tokio's `Cargo.lock` as an example |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
 | `rattle_stage/repair.py` | Repair's edits, and what each one changes |
 | `rattle_stage/workspace.py`, `outcome.py` | Sets a crate up for Rattle and reads the build's outcome |

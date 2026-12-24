@@ -7,6 +7,8 @@ import re
 import threading
 import time
 
+from reach import sources as packages
+
 PER_VISITOR = 6           # new checks an hour from one address; looking up what is already known is free
 PER_HOUR = 120            # new checks an hour from everyone
 MOST_WAITING = 40
@@ -17,6 +19,7 @@ KEEP = 3600               # how long an answer to a check can be asked for
 SAME_AGAIN = 900          # a check that failed isn't tried again before this
 
 CRATE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
+RUST = ("crate", "repo")    # what the Rust scan takes from the line; reach/worker.py takes the rest
 REPO = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_.-]{1,100})")
 
 
@@ -25,12 +28,19 @@ class Refused(Exception):
 
 
 def parse(text):
-    """("crate", name) or ("repo", "owner/name") from a link or a name; None if it is neither."""
+    """("crate", name), ("repo", "owner/name"), ("python", name) or ("javascript", name) from a link, or a crate from a name; None if it is none of them."""
     text = text.strip()
     link = re.sub(r"^(?:https?://)?(?:www\.)?", "", text)
     m = re.match(r"(?:crates\.io/crates|lib\.rs/crates|docs\.rs(?:/crate)?)/([^/?#]+)", link)
     if m:
         return ("crate", m[1]) if CRATE.fullmatch(m[1]) else None
+    m = re.match(r"pypi\.org/project/([^/?#]+)", link)
+    if m:
+        return ("python", m[1]) if packages.valid("python", m[1]) else None
+    m = re.match(r"npmjs\.com/package/((?:@|%40)[^/?#]+/[^/?#]+|[^/?#]+)", link)
+    if m:
+        name = m[1].replace("%40", "@")
+        return ("javascript", name) if packages.valid("javascript", name) else None
     git = re.match(r"(?:git@github\.com:|ssh://git@github\.com/|github\.com/)([^?#\s]+)", link)
     parts = (git[1] if git else text).strip("/").split("/")
     if len(parts) >= 2 and (git or len(parts) == 2):
@@ -61,7 +71,7 @@ class Asked:
 
     def submit(self, visitor, kind, name, holder=False):
         """Line it up. Returns (HTTP status, answer). For a holder, visitor is the wallet."""
-        key, now = f"{kind}:{name.lower()}", self.clock()
+        key, now = f"{kind}:{packages.key(kind, name) if kind in packages.LANGUAGES else name.lower()}", self.clock()
         with self.lock:
             self._tidy()
             old = self.entries.get(key)
@@ -85,25 +95,25 @@ class Asked:
     def _show(self, e):
         out = {k: e[k] for k in ("key", "kind", "name", "state", "note", "ids")}
         if e["state"] == "waiting":
-            line = [x["key"] for x in self._line()]
+            line = [x["key"] for x in self._line(RUST if e["kind"] in RUST else packages.LANGUAGES)]
             out["place"] = line.index(e["key"]) + 1
         return out
 
-    def _line(self):
-        return sorted((e for e in self.entries.values() if e["state"] == "waiting"), key=lambda e: not e["first"])
+    def _line(self, kinds):
+        return sorted((e for e in self.entries.values() if e["state"] == "waiting" and e["kind"] in kinds), key=lambda e: not e["first"])
 
     def show(self, key):
         with self.lock:
             e = self.entries.get(key)
             return self._show(e) if e else None
 
-    def ready(self):
+    def ready(self, kinds=RUST):
         with self.lock:
-            return any(e["state"] == "waiting" and e["not_before"] <= self.clock() for e in self.entries.values())
+            return any(e["state"] == "waiting" and e["kind"] in kinds and e["not_before"] <= self.clock() for e in self.entries.values())
 
-    def next(self):
+    def next(self, kinds=RUST):
         with self.lock:
-            for e in self._line():
+            for e in self._line(kinds):
                 if e["not_before"] <= self.clock():
                     e.update(state="scanning", note="")
                     return dict(e)

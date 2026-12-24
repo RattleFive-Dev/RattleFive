@@ -1,5 +1,6 @@
 """Live scan server: finds public Rust repositories, scans them read-only, and
-streams every step to the terminal page.
+streams every step to the terminal page. It also reads Python and JavaScript
+packages (reach/) and answers AI agents (agents.py).
 
     python server.py            # http://127.0.0.1:8787
     python server.py --port 9000 --pace 0.12
@@ -21,7 +22,11 @@ import urllib.error
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from agents import Agents
 from rattle_stage.precheck import Prechecker
+from reach import sources as packages
+from reach.store import Store
+from reach.worker import Reacher
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
 from scanner.holders import STAY, Holders, No
@@ -47,7 +52,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
 
 
 class Hub:
@@ -464,8 +469,10 @@ PROJECT_PACKAGES, PROJECT_BYTES = 4000, 300_000      # the most that one Cargo.l
 LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages ask for them
 
 
-def make_handler(hub, registry, worker, holders=None):
+def make_handler(hub, registry, worker, holders=None, store=None):
     book = worker.book
+    store = store or Store(registry)
+    agents = Agents(book, store, worker)
     holders = holders or Holders(registry, book)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
@@ -508,6 +515,7 @@ def make_handler(hub, registry, worker, holders=None):
             get = lambda k, d="": args.get(k, [d])[0]
             q, page = get("q").strip()[:200], get("page", "1")
             target = asked.parse(q) if q else None
+            target = target if target and target[0] in asked.RUST else None
             repo = bool(target) and target[0] == "repo"
             words = target[1] if target else q
             out = book.find(words, get("result"), get("size") if get("size") in SIZES else "", get("sort", "downloads"), get("order", "desc") != "asc",
@@ -529,8 +537,41 @@ def make_handler(hub, registry, worker, holders=None):
                                                     "picked": holders.rounds_of(name) if row and name else [],
                                                     "tried": bool(ids) and holders.was_tried(book.records[ids[0]])})
 
+        def packages(self, args):
+            """Python and JavaScript. The table: /api/packages?language=&q=&result=&gained=&page="""
+            get = lambda k, d="": args.get(k, [d])[0]
+            lang, q, page = get("language"), get("q").strip()[:200], get("page", "1")
+            if lang not in packages.LANGUAGES:
+                return self._send(400, {"error": "language has to be python or javascript"})
+            out = store.find(lang, q, get("result"), get("gained") == "1", int(page) if page.isdecimal() and len(page) < 7 else 1)
+            missing = q and packages.valid(lang, q) and not store.has(lang, q)
+            return self._send(200, {**out, "missing": {"kind": lang, "name": q} if missing else None})
+
+        def package(self, args):
+            """One page: /api/package?language=python&name=requests"""
+            lang, name = args.get("language", [""])[0], args.get("name", [""])[0][:214]
+            row = store.one(lang, name) if lang in packages.LANGUAGES and packages.valid(lang, name) else None
+            return self._send(200 if row else 404, row or {"error": "not read yet"})
+
+        def mcp(self):
+            """POST /mcp: AI agents. See agents.py."""
+            origin = self.headers.get("Origin")           # only a browser sends this; an agent on someone's computer or server doesn't
+            if origin and origin not in ("https://rattlefive.com",) and (worker.public or not re.fullmatch(r"http://(?:127\.0\.0\.1|localhost)(?::\d+)?", origin)):
+                return self._send(403, {"jsonrpc": "2.0", "error": {"code": -32600, "message": "This address isn't for web pages"}})
+            n = self.headers.get("Content-Length") or ""
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
+                return self._send(415, {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Send JSON"}})
+            if not n.isdecimal() or len(n) > 9 or int(n) > 100_000:
+                return self._send(413, {"jsonrpc": "2.0", "error": {"code": -32600, "message": "Too large"}})
+            try:
+                body = json.loads(self.rfile.read(int(n)))
+            except (ValueError, RecursionError):
+                return self._send(400, {"jsonrpc": "2.0", "error": {"code": -32700, "message": "That isn't JSON"}})
+            status, answer = agents.handle(body, self.headers, self.visitor())
+            return self._send(status, b"" if answer is None else answer)
+
         def project(self):
-            """POST /api/project {"packages": [["name", "version"], ...]}: what we know about each one, in the same order. Nothing is kept."""
+            """POST /api/project {"packages": [["name", "version"], ...], "language": "rust"}: what we know about each one, in the same order. Nothing is kept."""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 return self._send(415, {"error": "send JSON"})
             n = self.headers.get("Content-Length") or ""
@@ -538,28 +579,33 @@ def make_handler(hub, registry, worker, holders=None):
                 return self._send(413, {"error": "That project is too big for this page."})
             try:
                 body = json.loads(self.rfile.read(int(n)))
-                packages = body["packages"]
-                ok = (isinstance(packages, list) and 0 < len(packages) <= PROJECT_PACKAGES
-                      and all(isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) and 0 < len(x) <= 100 for x in p) for p in packages))
+                wanted, lang = body["packages"], body.get("language", "rust")
+                ok = (isinstance(wanted, list) and 0 < len(wanted) <= PROJECT_PACKAGES and lang in ("rust", *packages.LANGUAGES)
+                      and all(isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) and len(x) <= (100 if lang == "rust" else 214) for x in p) and p[0] and (p[1] or lang != "rust") for p in wanted))
             except (ValueError, KeyError, TypeError, RecursionError):
                 ok = False
             if not ok:
                 return self._send(400, {"error": "We couldn't read any packages in that."})
-            return self._send(200, {"packages": book.versions(packages)})
+            if lang != "rust":
+                return self._send(200, {"packages": store.versions(lang, wanted)})
+            return self._send(200, {"packages": book.versions(wanted)})
 
         def check(self):
-            """POST /api/check {"target": "a link or a name"}: what we know, or a place in the line."""
+            """POST /api/check {"target": "a link or a name", "language": "python"}: what we know, or a place in the line. A name without a language is a crate's."""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":     # other sites' pages can't send this
                 return self._send(415, {"error": "send JSON"})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n)) if 0 < n <= 2000 else None
                 target = asked.parse(body["target"]) if isinstance(body, dict) and isinstance(body.get("target"), str) else None
-            except (ValueError, RecursionError):
+                lang = body.get("language") if isinstance(body, dict) else None
+                if lang in packages.LANGUAGES and "://" not in body["target"]:
+                    target = (lang, body["target"].strip()) if packages.valid(lang, body["target"].strip()) else None
+            except (ValueError, RecursionError, KeyError, AttributeError, TypeError):
                 target = None
             if not target:
-                return self._send(400, {"error": "Paste a GitHub link, or type a crate's name."})
-            ids = book.known(*target)
+                return self._send(400, {"error": "Paste a link to GitHub, crates.io, PyPI or npm, or type a package's name."})
+            ids = ([target[1]] if store.has(*target) else []) if target[0] in packages.LANGUAGES else book.known(*target)
             if ids:
                 return self._send(200, {"key": ":".join(target), "kind": target[0], "name": target[1], "state": "done", "note": "", "ids": ids})
             try:                                    # a holder's place in the line; everyone else keeps theirs
@@ -602,13 +648,14 @@ def make_handler(hub, registry, worker, holders=None):
                     holders.vote(self.cookie(), body["crate"][:64], body["on"])
                     return self._send(200, holders.show(self.cookie()))
                 if what == "check":                 # a whole project's unknown packages in one go
-                    names = body.get("crates")
-                    if not (isinstance(names, list) and 0 < len(names) <= asked.PER_HOLDER and all(isinstance(x, str) and asked.CRATE.fullmatch(x) for x in names)):
+                    names, lang = body.get("crates"), body.get("language", "rust")
+                    fits = (lambda x: packages.valid(lang, x)) if lang in packages.LANGUAGES else asked.CRATE.fullmatch
+                    if not (lang in ("rust", *packages.LANGUAGES) and isinstance(names, list) and 0 < len(names) <= asked.PER_HOLDER and all(isinstance(x, str) and fits(x) for x in names)):
                         return self._send(400, {"error": f"Send up to {asked.PER_HOLDER} package names."})
                     wallet, lined, why = holders.holder(self.cookie()), [], ""
                     for name in names:
-                        if not book.known("crate", name):
-                            code, said = worker.asked.submit(wallet, "crate", name, holder=True)
+                        if not (book.known("crate", name) if lang == "rust" else store.has(lang, name)):
+                            code, said = worker.asked.submit(wallet, "crate" if lang == "rust" else lang, name, holder=True)
                             if code == 429:
                                 why = said["error"]
                                 break
@@ -642,6 +689,14 @@ def make_handler(hub, registry, worker, holders=None):
                     found = worker.asked.show(args.get("key", [""])[0][:200])
                     return self._send(200 if found else 404, found or {"error": "not in the line"})
                 return self.crates(args) if path == "/api/crates" else self.crate(args)
+            if path in ("/api/packages", "/api/package"):
+                args = urllib.parse.parse_qs(query[:1000])
+                return self.packages(args) if path == "/api/packages" else self.package(args)
+            if path == "/mcp":
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
             if path in ("/", "/index.html"):
                 return self._send(200, (HERE / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
             if path in STATIC:
@@ -666,6 +721,8 @@ def make_handler(hub, registry, worker, holders=None):
         def do_POST(self):
             if self.path == "/api/rattle/verdict":
                 return self.rattle_verdict()
+            if self.path == "/mcp":
+                return self.mcp()
             if self.path == "/api/check":
                 return self.check()
             if self.path == "/api/project":
@@ -738,6 +795,7 @@ def main():
     ap.add_argument("--db", default=str(HERE / "data" / "registry.db"))
     ap.add_argument("--public", action="store_true", help="limit what each visitor can ask for; take the GitHub token from GITHUB_TOKEN only")
     ap.add_argument("--no-precheck", action="store_true", help="leave the Rattle precheck off")
+    ap.add_argument("--no-packages", action="store_true", help="read Python and JavaScript packages only when a visitor asks")
     args = ap.parse_args()
     pathlib.Path(args.db).parent.mkdir(parents=True, exist_ok=True)
     hub, registry = Hub(), Registry(args.db)
@@ -745,8 +803,10 @@ def main():
     worker.start()
     if not args.no_precheck:
         Prechecker(hub, registry, worker.log, worker.crates.download).start()
+    store = Store(registry)
+    Reacher(store, worker.asked, worker.log, walk=not args.no_packages).start()
     holders = Holders(registry, worker.book, "rattlefive.com" if args.public else f"127.0.0.1:{args.port}")
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders, store))
     server.daemon_threads = True
     print(f"terminal at http://127.0.0.1:{args.port}", flush=True)
     try:

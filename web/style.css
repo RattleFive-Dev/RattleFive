@@ -224,6 +224,16 @@
     .one { padding: 14px 16px 36px; } .one h2 { font-size: 25px; } .facts { grid-template-columns: minmax(0, 1fr); gap: 0; } .facts dd { margin-bottom: 9px; } .book .go { padding: 9px 16px; }
   }
 
+  /* ---- Python and JavaScript packages, and AI agents ---- */
+  .res.closed { color: var(--ok); } .res.leans { color: #9fd8c0; } .res.reaches { color: var(--cyan); } .res.unclear { color: var(--medium); }
+  .verdict.closed { color: var(--ok); } .verdict.leans { color: #9fd8c0; } .verdict.reaches { color: var(--cyan); } .verdict.unclear { color: var(--medium); }
+  .meter .closed { background: var(--ok); } .meter .leans { background: #9fd8c0; } .meter .reaches { background: var(--cyan); } .meter .unclear { background: var(--medium); }
+  .book .packages td.c-name { width: 32%; } .book .packages th.c-name, .book .packages th.c-reach { text-align: left; } .book .packages th { padding: 8px 14px; } .book td.c-reach { width: 68%; max-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; color: var(--quiet); }
+  .kind { margin-right: 14px; } .kind.new { color: var(--medium); } .steps.reach li.new::before { background: var(--medium); } .steps.reach li.new b + span { color: var(--medium); }
+  .reports a { margin-right: 14px; } .code-line { display: flex; align-items: center; gap: 14px; margin: 8px 0 0; padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: 3px; background: #0b1410; } .code-line code { flex: 1; min-width: 0; font: inherit; color: #eef5f0; overflow-wrap: anywhere; }
+  @media (max-width: 980px) { .book .packages td.c-name { width: 100%; } .book .packages .c-reach { display: none; } }
+  @media (max-width: 760px) { .views { overflow-x: auto; scrollbar-width: none; } .views a { flex: 1 0 auto; padding: 0 12px; } .book .packages thead { display: none; } }
+
   /* ---- the holders' page ---- */
   .wallet { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; margin: 22px 0 0; padding: 18px 20px; border: 1px solid #3a5a4a; border-radius: 3px; background: #0b1410; }
   .wallet > div { flex: 1 1 300px; } .wallet p { margin: 0; } .wallet .who { font-size: 16px; color: #eef5f0; } .wallet .left { margin-top: 3px; color: var(--quiet); }

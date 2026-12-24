@@ -291,10 +291,10 @@ class LockTests(unittest.TestCase):
         return json.loads(subprocess.run(["node", "-e", code], input=text.encode(), capture_output=True, check=True, timeout=30).stdout)
 
     def test_only_public_packages_come_out(self):
-        want = {"packages": [["serde", "1.0.1+build.2"], ["sparse", "2.0.0-rc.1"]], "left": 3}
+        want = {"packages": [["serde", "1.0.1+build.2"], ["sparse", "2.0.0-rc.1"]], "left": 3, "language": "rust"}
         self.assertEqual(self.read(LOCK), want)
         self.assertEqual(self.read("\ufeff" + LOCK.replace("\n", "\r\n")), want)
-        self.assertEqual(self.read('[package]\nname = "x"\nversion = "1.0.0"\n'), {"packages": [], "left": 0})
+        self.assertEqual(self.read('[package]\nname = "x"\nversion = "1.0.0"\n'), {"packages": [], "left": 0, "language": "rust"})
 
     def test_the_example(self):
         with open(os.path.join(WEB, "example.lock"), encoding="utf-8") as f:

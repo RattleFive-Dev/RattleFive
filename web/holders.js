@@ -89,7 +89,7 @@ function makeHolders(kit) {
     parts.push(el("h3", null, "Find a package to vote for"), q, out);
     const list = el("ul", "perks");
     for (const [head, text] of [[`${data.each} votes a round`, "on which packages Rattle checks next."], ["The front of the line", "when you ask for a scan, and 30 new checks an hour. Everyone else gets 6."],
-      ["Your whole project at once", "Open your Cargo.lock and line up every package that we haven't scanned, up to 30 in one go."], ["The credit", "A package that holders picked says so on its page, next to its result."]]) {
+      ["Your whole project at once", "Open its lock file and line up every package that we haven't read, up to 30 in one go. It works for Rust, Python and JavaScript."], ["The credit", "A package that holders picked says so on its page, next to its result."]]) {
       const li = el("li"); li.append(el("b", null, head), " ", text); list.append(li);
     }
     parts.push(el("h3", null, "What holders get"), list);
@@ -115,13 +115,13 @@ function makeHolders(kit) {
       return p;
     },
     /** For the project page: line up everything that we haven't scanned. */
-    project(names) {
+    project(names, language) {
       const p = el("p", "says votes"), some = names.slice(0, 30); if (!names.length) return p;
       load().then((ok) => {
         if (!ok) return;
-        if (!data.me) return p.append(`We haven't scanned ${num(names.length)} of them. `, link("#/holders", `RFIVE holders can line ${names.length === 1 ? "it" : "them"} up in one go`));
+        if (!data.me) return p.append(`We haven't read ${names.length === 1 ? "one" : num(names.length)} of them. `, link("#/holders", `RFIVE holders can line ${names.length === 1 ? "it" : "them"} up in one go`));
         const b = go(names.length > 30 ? `Scan 30 of the ${num(names.length)} we don't have` : names.length === 1 ? "Scan the one we don't have" : `Scan the ${names.length} we don't have`, async () => {
-          b.disabled = true; const r = await send("check", { crates: some });
+          b.disabled = true; const r = await send("check", { crates: some, language });
           p.replaceChildren(r.ok ? `${num(r.body.lined.length)} in line, ahead of the others. Open this project again in a few minutes to see them.` + (r.body.error ? " " + r.body.error : "") : r.body.error);
         });
         p.append(b);
