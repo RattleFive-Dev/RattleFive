@@ -20,7 +20,6 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
 | Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. 77 of 984 Python packages and 163 of 995 JavaScript packages proved |
 | Map | Draws every package we've read as a building in a city, with lines between the ones that use each other | Live |
-| Chains | Draws one day on five blockchains as places, with a building for each contract and roads between the ones used together | Live. A snapshot, not a check |
 | AI agents | An MCP server that answers questions about packages in all three languages | Live |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
@@ -90,26 +89,6 @@ JavaScript. Each building is one package, colored by its result, and the most do
 
 The links are the ones that packages list themselves, and a link shows only when we've read both ends. Links between Rust crates aren't
 collected yet. The map grows as we read more packages, and it's redrawn every 10 minutes at most.
-
-## The chains
-
-[rattlefive.com/#/chains](https://rattlefive.com/#/chains) uses the same engine to draw five blockchains as places: Ethereum, Base, Robinhood
-Chain, Solana and Bitcoin. It shows a sample of one day, 24 December 2026, and doesn't update itself. Nothing on it has been checked or
-proved by Rattle 5.
-
-- Each building is a contract that was called in the sample. Its height is calls, accounts or roads, and its color is when else we saw it:
-  90 or more days ago, 7 to 30 days ago, or only that day.
-- A road joins two contracts that were used in the same transactions at least 3 times, and clearly more often than in 40 shuffled copies of the
-  ledger. Ethereum has 203 roads, and the shuffled copies average 14.
-- Bitcoin is open country. The map draws the 779 addresses that were paid more than once, and only counts the 26,350 that were paid once.
-- A solid way between two chains means that one settles on the other. A broken one means an outside bridge.
-- Where things stand is our choice, because a blockchain has no geography.
-
-Wallets are left out and Bitcoin's addresses aren't in the data, because either could belong to a person. Most names come from the contract
-or its published source, and anyone can pick any name, so check the address.
-
-To make it again, run these from `chains/` in order: `sample.py`, `collect.py`, `build.py`, `names.py`, and `build.py` once more. The top of
-each file says what it takes. A new run samples new blocks, so its numbers will differ. They use public servers, so go gently.
 
 ## For AI agents
 
@@ -287,8 +266,6 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `scanner/` | Downloads, malware rules, license checks and the registry |
 | `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
 | `scanner/atlas.py`, `web/map.js` | The map: what it draws, and the page that draws it |
-| `chains/`, `data/chains.json` | Samples five blockchains and makes the data for their map |
-| `scanner/chains.py`, `web/chains.js` | Serves that data, and the page that draws it |
 | `scanner/holders.py`, `web/holders.js` | Holders' sign-in and votes |
 | `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |
 | `reach/` | The Python and JavaScript check: `python.py` and `javascript.py` read the code, `worker.py` goes through the packages |

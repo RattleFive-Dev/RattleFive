@@ -1,7 +1,5 @@
 __pycache__/
-data/*
-!data/chains.json
-chains/samples/
+data/
 *.db
 *.db-*
 .env

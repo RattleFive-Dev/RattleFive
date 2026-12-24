@@ -28,7 +28,6 @@ from reach import sources as packages
 from reach.store import Store
 from reach.worker import Reacher
 from scanner.atlas import Atlas
-from scanner.chains import Chains
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
 from scanner.holders import STAY, Holders, No
@@ -54,7 +53,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/chains.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
 
 
 class Hub:
@@ -474,7 +473,7 @@ LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages a
 def make_handler(hub, registry, worker, holders=None, store=None):
     book = worker.book
     store = store or Store(registry)
-    agents, atlas, chains = Agents(book, store, worker), Atlas(book, store), Chains()
+    agents, atlas = Agents(book, store, worker), Atlas(book, store)
     holders = holders or Holders(registry, book)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
@@ -557,11 +556,7 @@ def make_handler(hub, registry, worker, holders=None, store=None):
 
         def map(self):
             """Everything that the map draws. It's always sent compressed; every browser that can draw it can read that."""
-            self.packed(atlas.gzipped())
-
-        def packed(self, data):
-            if data is None:
-                return self._send(404, {"error": "not here yet"})
+            data = atlas.gzipped()
             self.send_response(200)
             for k, v in (("Content-Type", "application/json"), ("Content-Encoding", "gzip"), ("Content-Length", str(len(data))), ("Cache-Control", "public, max-age=300")):
                 self.send_header(k, v)
@@ -720,8 +715,6 @@ def make_handler(hub, registry, worker, holders=None, store=None):
                 return self._send(200, {"public": worker.public})
             if path == "/api/map":
                 return self.map()
-            if path == "/api/chains":
-                return self.packed(chains.gzipped())
             if path == "/api/registry":
                 return self._send(200, page_lists())
             if path.startswith("/api/repair/"):

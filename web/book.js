@@ -290,22 +290,20 @@
   const holders = makeHolders({ el, link, num, human, ask, label, trouble, submit, take: (...parts) => page(...parts) });
   const packages = makePackages({ el, link, num, human, ask, trouble, submit, frame, page, day, stage, route: () => route(), holders: () => holders });
   const atlas = makeMap({ el, link, num, human, trouble, label, packages: () => packages });
-  const chains = makeChains({ el, num, trouble });
   const langOf = (h) => (h.match(/^#\/(python|javascript)\b/) || [])[1];
 
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|python|javascript|agents|map|chains)\b/.test(h), chart = /^#\/map\b/.test(h), ledger = /^#\/chains\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|python|javascript|agents|map)\b/.test(h), chart = /^#\/map\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
-    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes && !lang && !robots && !chart && !ledger], ["v-map", chart], ["v-chains", ledger], ["v-python", lang === "python"], ["v-javascript", lang === "javascript"], ["v-agents", robots], ["v-project", mine], ["v-holders", votes]]) {
+    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes && !lang && !robots && !chart], ["v-map", chart], ["v-python", lang === "python"], ["v-javascript", lang === "javascript"], ["v-agents", robots], ["v-project", mine], ["v-holders", votes]]) {
       $(id).classList.toggle("on", on); if (on) { $(id).setAttribute("aria-current", "page"); const row = $(id).parentNode; if (row.scrollWidth > row.clientWidth) row.scrollLeft = $(id).offsetLeft - row.offsetLeft - 40; } else $(id).removeAttribute("aria-current");
     }
     document.title = "Rattle 5 · repository verifier";
-    packages.stop(); atlas.stop(); chains.stop(); document.body.classList.toggle("map-view", chart || ledger);
+    packages.stop(); atlas.stop(); document.body.classList.toggle("map-view", chart);
     if (live) { turn++; return; }
     if (chart) { turn++; back = "#/map"; return atlas.show(h.slice(6)); }
-    if (ledger) { turn++; back = "#/chains"; return chains.show(h.slice(9)); }
     if (robots) { turn++; return packages.agents(); }
     if (langOf(h)) {
       turn++; const rest = h.slice(2 + lang.length);
@@ -325,10 +323,10 @@
 
   let typing = null;
   box.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(() => find(box.value.trim(), !/^#\/(all|python(?!\/)|javascript(?!\/))/.test(location.hash)), 220); });
-  const find = (q, step = true) => { if (/^#\/map\b/.test(location.hash)) return atlas.search(q, step === "enter"); if (/^#\/chains\b/.test(location.hash)) return chains.search(q, step === "enter"); const lang = langOf(location.hash); if (lang) packages.search(lang, q, step); else show({ q }, step); };
+  const find = (q, step = true) => { if (/^#\/map\b/.test(location.hash)) return atlas.search(q, step === "enter"); const lang = langOf(location.hash); if (lang) packages.search(lang, q, step); else show({ q }, step); };
   $("find").addEventListener("submit", (e) => {
     e.preventDefault(); clearTimeout(typing); const text = box.value.trim(); if (!text) return find("");
-    if (/[/:]/.test(text) && !/^@[\w.~-]+\/[\w.~-]*$/.test(text)) submit(text); else find(text, /^#\/(map|chains)\b/.test(location.hash) ? "enter" : true);          // a link goes straight to its answer
+    if (/[/:]/.test(text) && !/^@[\w.~-]+\/[\w.~-]*$/.test(text)) submit(text); else find(text, /^#\/map\b/.test(location.hash) ? "enter" : true);          // a link goes straight to its answer
   });
   addEventListener("hashchange", route);
   fetch("api/crates?page=1").then((r) => r.json()).then((d) => { $("v-count").textContent = num(d.total); }).catch(() => {});
