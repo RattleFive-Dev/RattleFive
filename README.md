@@ -3,6 +3,7 @@
 Rattle 5 reads published Rust crates, looks for signs of malware, and works out which ones could go through
 [Rattle](https://github.com/anthropics/rattle), Anthropic's language for code that comes with a checked proof. It also reads Python and
 JavaScript packages and shows what they can reach, and AI agents can ask it about a package before they install one.
+[Quixote](quixote) and [Hail](hail) go a step further and try to prove that a Python or JavaScript package can't reach outside itself.
 
 Live: [rattlefive.com](https://rattlefive.com) · X: [@rattle5ive](https://x.com/rattle5ive)
 
@@ -17,6 +18,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
 | Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 12,763 crate versions run so far: 8,652 verified |
 | Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
+| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. 77 of 984 Python packages and 163 of 995 JavaScript packages proved. Not on the site |
 | Map | Draws every package we've read as a building in a city, with lines between the ones that use each other | Live |
 | AI agents | An MCP server that answers questions about packages in all three languages | Live |
 
@@ -55,6 +57,22 @@ written to hide what it does, and some of that will get past it. The check never
 It works through the 10,000 most used packages of each language and then watches for new releases. The lists come from
 [top-pypi-packages](https://github.com/hugovk/top-pypi-packages) and [npm-high-impact](https://github.com/wooorm/npm-high-impact). You can
 ask for any other package in the search box.
+
+## Quixote and Hail
+
+Two command-line tools that ask a stricter question than the site's reading does: can this package use the network, files, other
+programs or environment variables without being handed something that can?
+
+| | For | Tried | Proved | Attacks refused |
+|---|---|---|---|---|
+| [Quixote](quixote) | Python | 984 | 77 | 181 of 181 |
+| [Hail](hail) | JavaScript in Node | 995 | 163 | 248 of 248 |
+
+Each one is two separately written programs, and a package counts as proved only when both agree. If one of them can't tell, the
+answer is no, so "not proved" doesn't mean that something is wrong. They never run a package.
+
+This is our own method, not Rattle, and nobody outside the project has reviewed it. Each folder's README has the exact claim, what it
+doesn't cover, and every result.
 
 ## The map
 
@@ -249,6 +267,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |
 | `reach/` | The Python and JavaScript check: `python.py` and `javascript.py` read the code, `worker.py` goes through the packages |
 | `agents.py` | The MCP server for AI agents |
+| `quixote/`, `hail/` | The provers for Python and JavaScript, each with its own README, tests and results |
 | `web/lock.js`, `web/example.lock` | Reads a project's lock file in the browser, and tokio's `Cargo.lock` as an example |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
 | `rattle_stage/repair.py` | Repair's edits, and what each one changes |

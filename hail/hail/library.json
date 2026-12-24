@@ -1,0 +1,18 @@
+{
+ "values": "undefined NaN Infinity String Number Boolean Symbol BigInt parseInt parseFloat isNaN isFinite encodeURI encodeURIComponent decodeURI decodeURIComponent escape unescape setTimeout clearTimeout setInterval clearInterval setImmediate clearImmediate queueMicrotask structuredClone atob btoa __filename __dirname exports define",
+ "made": "Object Array Date RegExp Map Set WeakMap WeakSet WeakRef FinalizationRegistry Promise Math JSON Intl Error AggregateError EvalError RangeError ReferenceError SyntaxError TypeError URIError ArrayBuffer DataView Int8Array Uint8Array Uint8ClampedArray Int16Array Uint16Array Int32Array Uint32Array Float32Array Float64Array BigInt64Array BigUint64Array TextEncoder TextDecoder URL URLSearchParams",
+ "only": {
+  "Function": "prototype",
+  "Buffer": "from alloc isBuffer concat byteLength isEncoding compare",
+  "console": "log warn error info debug trace assert table group groupEnd groupCollapsed time timeEnd timeLog count dir",
+  "performance": "now",
+  "process": "nextTick platform version versions arch env",
+  "module": "exports"
+ },
+ "holders": "globalThis global window self",
+ "numbers": "Number parseInt parseFloat",
+ "timers": "setTimeout setInterval setImmediate",
+ "raw": "constructor __proto__ caller callee arguments",
+ "refused": "prepareStackTrace getFunction getThis getOwnPropertyDescriptor getOwnPropertyDescriptors __lookupGetter__ __lookupSetter__ _onTimeout _onImmediate _idlePrev _idleNext _timerArgs _argv mainModule getBuiltinModule",
+ "modules": "path querystring punycode string_decoder"
+}
