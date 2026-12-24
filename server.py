@@ -13,6 +13,7 @@ import json
 import os
 import pathlib
 import queue
+import re
 import sys
 import threading
 import time
@@ -23,6 +24,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from rattle_stage.precheck import Prechecker
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
+from scanner.holders import STAY, Holders, No
 from scanner.registry import PROOF_STATUSES, Registry
 from scanner.rules import redact
 
@@ -45,7 +47,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
 
 
 class Hub:
@@ -462,8 +464,9 @@ PROJECT_PACKAGES, PROJECT_BYTES = 4000, 300_000      # the most that one Cargo.l
 LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages ask for them
 
 
-def make_handler(hub, registry, worker):
+def make_handler(hub, registry, worker, holders=None):
     book = worker.book
+    holders = holders or Holders(registry, book)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
     def page_lists():
@@ -488,12 +491,15 @@ def make_handler(hub, registry, worker):
         def log_message(self, *a):
             pass
 
-        def _send(self, code, body, ctype="application/json"):
+        def _send(self, code, body, ctype="application/json", cookie=None):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "public, max-age=86400" if ctype.startswith("image/") else "no-store")
+            if cookie is not None:                  # scripts can't read it, and other sites' pages can't make a browser send it
+                self.send_header("Set-Cookie", f"r5holder={cookie}; Path=/api/; HttpOnly; SameSite=Strict; Max-Age={STAY if cookie else 0}"
+                                               + ("; Secure" if worker.public else ""))
             self.end_headers()
             self.wfile.write(data)
 
@@ -519,7 +525,9 @@ def make_handler(hub, registry, worker):
             row = shown(registry, book, ids[0]) if ids else None
             name = row["metrics"].get("crate") if row else args.get("crate", [""])[0][:200] if kind == "crate" else None
             others = book.other_releases(name) if name else []
-            return self._send(200 if row else 404, {**(row or {"error": "not in the registry"}), "others": others})
+            return self._send(200 if row else 404, {**(row or {"error": "not in the registry"}), "others": others,
+                                                    "picked": holders.rounds_of(name) if row and name else [],
+                                                    "tried": bool(ids) and holders.was_tried(book.records[ids[0]])})
 
         def project(self):
             """POST /api/project {"packages": [["name", "version"], ...]}: what we know about each one, in the same order. Nothing is kept."""
@@ -554,10 +562,77 @@ def make_handler(hub, registry, worker):
             ids = book.known(*target)
             if ids:
                 return self._send(200, {"key": ":".join(target), "kind": target[0], "name": target[1], "state": "done", "note": "", "ids": ids})
+            try:                                    # a holder's place in the line; everyone else keeps theirs
+                wallet = holders.holder(self.cookie()) if self.cookie() else None
+            except No:
+                wallet = None
+            return self._send(*worker.asked.submit(wallet or self.visitor(), *target, holder=bool(wallet)))
+
+        def visitor(self):
             visitor = self.headers.get("X-Real-IP") or self.client_address[0]
-            if ":" in visitor:                      # one household has a whole /64 of IPv6 addresses
-                visitor = ":".join(visitor.split(":")[:4])
-            return self._send(*worker.asked.submit(visitor, *target))
+            return ":".join(visitor.split(":")[:4]) if ":" in visitor else visitor     # one household has a whole /64 of IPv6 addresses
+
+        def cookie(self):
+            found = re.search(r"(?:^|;\s*)r5holder=([A-Za-z0-9_-]{20,80})(?:;|$)", self.headers.get("Cookie") or "")
+            return found[1] if found else ""
+
+        def holder(self, what):
+            """POST /api/holder/start, finish, vote, check, leave. Each answers with JSON; an error has words for the visitor."""
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":     # other sites' pages can't send this
+                return self._send(415, {"error": "send JSON"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = json.loads(self.rfile.read(n)) if 0 < n <= 4000 else None
+            except (ValueError, RecursionError):
+                body = None
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "bad request"})
+            try:
+                if what == "start":
+                    return self._send(200, holders.start(self.visitor(), body.get("wallet")))
+                if what == "finish":
+                    cookie = holders.finish(body.get("wallet"), body.get("code"), body.get("signature"))
+                    return self._send(200, holders.show(cookie), cookie=cookie)
+                if what == "leave":
+                    holders.leave(self.cookie())
+                    return self._send(200, holders.show(""), cookie="")
+                if what == "vote":
+                    if not isinstance(body.get("crate"), str) or not isinstance(body.get("on"), bool):
+                        return self._send(400, {"error": "bad request"})
+                    holders.vote(self.cookie(), body["crate"][:64], body["on"])
+                    return self._send(200, holders.show(self.cookie()))
+                if what == "check":                 # a whole project's unknown packages in one go
+                    names = body.get("crates")
+                    if not (isinstance(names, list) and 0 < len(names) <= asked.PER_HOLDER and all(isinstance(x, str) and asked.CRATE.fullmatch(x) for x in names)):
+                        return self._send(400, {"error": f"Send up to {asked.PER_HOLDER} package names."})
+                    wallet, lined, why = holders.holder(self.cookie()), [], ""
+                    for name in names:
+                        if not book.known("crate", name):
+                            code, said = worker.asked.submit(wallet, "crate", name, holder=True)
+                            if code == 429:
+                                why = said["error"]
+                                break
+                            lined.append(name)
+                    return self._send(200 if lined or not why else 429, {"lined": lined, **({"error": why} if why else {})})
+                if what == "close":
+                    return self.close_round()
+            except No as e:
+                return self._send(e.status, {"error": str(e)})
+            return self._send(404, {"error": "not found"})
+
+        def intake(self):
+            """Whether the caller has the token. If not, this has answered already."""
+            token = os.environ.get("RATTLE5_INTAKE_TOKEN", "")
+            if len(token) < 32:
+                return self._send(503, {"error": "intake is not configured"})
+            if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {token}".encode()):
+                return self._send(401, {"error": "unauthorized"})
+            return True
+
+        def close_round(self):
+            """Count the round. Only for us, when the next batch is about to start."""
+            if self.intake():
+                self._send(200, holders.close())
 
         def do_GET(self):
             path, _, query = self.path.partition("?")
@@ -578,6 +653,10 @@ def make_handler(hub, registry, worker):
             if path.startswith("/api/repair/"):
                 found = registry.repair_diff(urllib.parse.unquote(path[len("/api/repair/"):])[:100])
                 return self._send(200 if found else 404, found or {"error": "no repair for that crate"})
+            if path == "/api/holder/votes":
+                return self._send(200, holders.show(self.cookie()))
+            if path == "/api/holder/find":
+                return self._send(200, holders.find(urllib.parse.parse_qs(query[:1000]).get("q", [""])[0].strip()[:200]))
             if path == "/api/rattle/work":
                 return self._send(200, {"items": registry.work()})
             if path == "/events":
@@ -591,15 +670,13 @@ def make_handler(hub, registry, worker):
                 return self.check()
             if self.path == "/api/project":
                 return self.project()
+            if self.path.startswith("/api/holder/"):
+                return self.holder(self.path[len("/api/holder/"):])
             self._send(404, {"error": "not found"})
 
         def rattle_verdict(self):
-            token = os.environ.get("RATTLE5_INTAKE_TOKEN", "")
-            if len(token) < 32:
-                return self._send(503, {"error": "intake is not configured"})
-            given = self.headers.get("Authorization", "")
-            if not hmac.compare_digest(given.encode(), f"Bearer {token}".encode()):
-                return self._send(401, {"error": "unauthorized"})
+            if not self.intake():
+                return
             n = int(self.headers.get("Content-Length") or 0)
             if not 0 < n <= 300_000:
                 return self._send(413, {"error": "too large"})
@@ -668,7 +745,8 @@ def main():
     worker.start()
     if not args.no_precheck:
         Prechecker(hub, registry, worker.log, worker.crates.download).start()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker))
+    holders = Holders(registry, worker.book, "rattlefive.com" if args.public else f"127.0.0.1:{args.port}")
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders))
     server.daemon_threads = True
     print(f"terminal at http://127.0.0.1:{args.port}", flush=True)
     try:

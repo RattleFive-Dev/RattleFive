@@ -1,6 +1,6 @@
 // The table of every crate, a page for each one, and the box that takes a link. The address after # says what is shown:
 //   (nothing) the live scan   #/all?q=…   the table   #/crate/NAME, #/repo/OWNER/NAME   one page   #/check/crate:NAME   a check under way
-//   #/project   what we know about the packages in a visitor's Cargo.lock
+//   #/project   what we know about the packages in a visitor's Cargo.lock   #/holders   votes on what is checked next (holders.js)
 (() => {
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -99,7 +99,7 @@
 
   // ---------- one page ----------
   function frame(...parts) {
-    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : "← All crates"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
+    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : back === "#/holders" ? "← Holders" : "← All crates"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
   }
   const SAYS = {
     verified: () => "Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
@@ -146,7 +146,7 @@
     const copy = el("button", "go", "Copy link"); copy.type = "button";
     copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Copy it from the address bar"; } setTimeout(() => { copy.textContent = "Copy link"; }, 1800); });
     links.append(copy);
-    frame(head, verdict, says, steps, ...others, facts, links);
+    frame(head, verdict, says, holders.crate(r, name), steps, ...others, facts, links);
     document.title = `${name} · Rattle 5`;
   }
   async function one(kind, name) {
@@ -268,7 +268,7 @@
     row.append(copy, again);
     const notes = [`That's ${percent(yes, total)} of the packages it gets from crates.io, at exactly the versions it uses.`];
     if (left) notes.push(`${num(left)} other${left === 1 ? " is" : "s are"} the project's own or from somewhere else, so we didn't look ${left === 1 ? "it" : "them"} up.`);
-    page(el("p", "name", name), el("h2", null, title), bar, el("p", "says", notes.join(" ")), row, chips, table,
+    page(el("p", "name", name), el("h2", null, title), bar, el("p", "says", notes.join(" ")), holders.project(rows.filter((r) => r.group === "unknown").map((r) => r.crate).filter((c, i, all) => all.indexOf(c) === i)), row, chips, table,
       el("p", "says small", "Verified means Rattle's compiler proved the package has no undefined behaviour, checked on its own with its default features on 64-bit Linux. It doesn't prove that the whole project is safe. Open a package to see more, or to ask for a scan if we don't have it."));
     fill();
   }
@@ -278,17 +278,20 @@
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) book.classList.remove("over"); });
   addEventListener("drop", (e) => { book.classList.remove("over"); if (here()) { e.preventDefault(); take(e.dataTransfer.files[0]); } });
 
+  const holders = makeHolders({ el, link, num, human, ask, label, trouble, submit, take: (...parts) => page(...parts) });
+
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check|project)\b/.test(h), mine = h.startsWith("#/project"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders)\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
-    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine], ["v-project", mine]]) {
+    for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes], ["v-project", mine], ["v-holders", votes]]) {
       $(id).classList.toggle("on", on); if (on) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
     }
     document.title = "Rattle 5 · repository verifier";
     if (live) { turn++; return; }
     if (mine) return own();
+    if (votes) { turn++; back = "#/holders"; document.title = "Holders · Rattle 5"; return holders.show(); }
     if (h.startsWith("#/all")) {
       const p = new URLSearchParams(h.slice(h.indexOf("?") < 0 ? h.length : h.indexOf("?") + 1)); state = { ...START };
       for (const k in START) if (p.has(k)) state[k] = p.get(k);

@@ -10,6 +10,9 @@ import time
 PER_VISITOR = 6           # new checks an hour from one address; looking up what is already known is free
 PER_HOUR = 120            # new checks an hour from everyone
 MOST_WAITING = 40
+PER_HOLDER = 30           # the same three for people who hold RFIVE (scanner/holders.py), who are counted apart and go first
+PER_HOUR_HOLDERS = 240
+MOST_HOLDERS_WAITING = 120
 KEEP = 3600               # how long an answer to a check can be asked for
 SAME_AGAIN = 900          # a check that failed isn't tried again before this
 
@@ -56,33 +59,38 @@ class Asked:
         for who in [w for w in self.times if not self._count(w)]:
             del self.times[who]
 
-    def submit(self, visitor, kind, name):
-        """Line it up. Returns (HTTP status, answer)."""
+    def submit(self, visitor, kind, name, holder=False):
+        """Line it up. Returns (HTTP status, answer). For a holder, visitor is the wallet."""
         key, now = f"{kind}:{name.lower()}", self.clock()
         with self.lock:
             self._tidy()
             old = self.entries.get(key)
             if old and (old["state"] in ("waiting", "scanning") or (old["state"] == "failed" and now - old["at"] < SAME_AGAIN)):
+                old["first"] = old["first"] or holder
                 return 200, self._show(old)
             if self.limited:
-                mine, everyone = self._count(visitor), self._count("")
-                if len(mine) >= PER_VISITOR:
+                mine, everyone = self._count(("holder", visitor) if holder else visitor), self._count(("holder", "") if holder else "")
+                each, hour, most = (PER_HOLDER, PER_HOUR_HOLDERS, MOST_HOLDERS_WAITING) if holder else (PER_VISITOR, PER_HOUR, MOST_WAITING)
+                if len(mine) >= each:
                     wait = int((3600 - (now - mine[0])) // 60) + 1
-                    return 429, {"error": f"That's {PER_VISITOR} new checks in an hour, which is the limit for one visitor. Try again in {wait} minutes."}
-                if len(everyone) >= PER_HOUR or sum(e["state"] == "waiting" for e in self.entries.values()) >= MOST_WAITING:
+                    return 429, {"error": f"That's {each} new checks in an hour, which is the limit for one {'holder' if holder else 'visitor'}. Try again in {wait} minutes."}
+                if len(everyone) >= hour or sum(e["state"] == "waiting" and e["first"] == holder for e in self.entries.values()) >= most:
                     return 429, {"error": "The line is full right now. Try again in a little while."}
                 mine.append(now)
                 everyone.append(now)
             self.entries.pop(key, None)
-            self.entries[key] = e = {"key": key, "kind": kind, "name": name, "state": "waiting", "note": "", "ids": [], "at": now, "not_before": 0}
+            self.entries[key] = e = {"key": key, "kind": kind, "name": name, "state": "waiting", "note": "", "ids": [], "at": now, "not_before": 0, "first": holder}
             return 202, self._show(e)
 
     def _show(self, e):
         out = {k: e[k] for k in ("key", "kind", "name", "state", "note", "ids")}
         if e["state"] == "waiting":
-            line = [x["key"] for x in self.entries.values() if x["state"] == "waiting"]
+            line = [x["key"] for x in self._line()]
             out["place"] = line.index(e["key"]) + 1
         return out
+
+    def _line(self):
+        return sorted((e for e in self.entries.values() if e["state"] == "waiting"), key=lambda e: not e["first"])
 
     def show(self, key):
         with self.lock:
@@ -95,8 +103,8 @@ class Asked:
 
     def next(self):
         with self.lock:
-            for e in self.entries.values():
-                if e["state"] == "waiting" and e["not_before"] <= self.clock():
+            for e in self._line():
+                if e["not_before"] <= self.clock():
                     e.update(state="scanning", note="")
                     return dict(e)
 

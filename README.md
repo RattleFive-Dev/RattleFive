@@ -36,6 +36,21 @@ verified, turned down or not checked yet, at the exact versions it uses. The bro
 and versions of packages from crates.io. Your own packages, and those from git or a private registry, are counted but not sent.
 The site doesn't keep the list. Each package was checked on its own, so this doesn't prove that a whole project is safe.
 
+## Holders choose what gets checked next
+
+[rattlefive.com/#/holders](https://rattlefive.com/#/holders) lets a wallet that holds at least 10,000 RFIVE vote for 3 packages in each
+round. We count a round when we're about to run a batch, and the top 20 go into it. Votes choose what gets checked. They have no
+part in the result. You can vote for packages that the scan didn't flag and the precheck rated "likely" or "possible", and that
+Rattle hasn't run yet.
+
+Holders' scans go ahead of other visitors', with 30 new checks an hour. They can also line up the packages of a `Cargo.lock` that we haven't
+scanned, 30 at a time. A package that holders picked says so on its page. Everything else on the site stays open to everyone.
+
+To sign in, you sign a short text in Phantom, and the server reads the wallet's RFIVE balance from a public Solana server. Nothing in
+the code makes, asks for or sends a transaction. Your address is stored with your votes until the round is counted, because
+the balance is read again then. After that the votes are deleted. The code is in [`scanner/holders.py`](scanner/holders.py) and
+[`web/holders.js`](web/holders.js).
+
 ## First Rattle results
 
 Run on GitHub's machines on 22 and 23 December 2026 with the compiler from this repo's releases. Each crate's published source
@@ -119,9 +134,10 @@ seconds. The list is in [`compiler/batch/2026-12-23-waiting.jsonl`](compiler/bat
 
 ## Run it
 
-You need Python 3.11 or newer. There is nothing to install.
+You need Python 3.11 or newer and one package, which checks the signatures of holders who sign in.
 
 ```
+pip install cryptography
 python server.py
 ```
 
@@ -138,6 +154,8 @@ Then open http://127.0.0.1:8787. It starts scanning at once, using crates.io, th
 
 GitHub allows 60 API requests an hour without a token. Set `GITHUB_TOKEN` to raise that. A read-only token with no
 extra permissions is enough. Without `--public`, Rattle 5 also uses the GitHub CLI's token if you are signed in to it.
+
+Solana's public server allows about 10 balance reads in 10 seconds. Set `RATTLE5_SOLANA_RPC` to the address of another one to use that instead.
 
 ## Check our precheck run
 
@@ -164,6 +182,8 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `server.py` | The scan loop, the live event stream and the small web API |
 | `scanner/` | Downloads, malware rules, license checks and the registry |
 | `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
+| `scanner/holders.py`, `web/holders.js` | Holders' sign-in and votes |
+| `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |
 | `web/lock.js`, `web/example.lock` | Reads a `Cargo.lock` in the browser, and tokio's as an example |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
 | `rattle_stage/repair.py` | Repair's edits, and what each one changes |
