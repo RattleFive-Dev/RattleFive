@@ -17,6 +17,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
 | Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 12,763 crate versions run so far: 8,652 verified |
 | Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
+| Map | Draws every package we've read as a building in a city, with lines between the ones that use each other | Live |
 | AI agents | An MCP server that answers questions about packages in all three languages | Live |
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
@@ -54,6 +55,19 @@ written to hide what it does, and some of that will get past it. The check never
 It works through the 10,000 most used packages of each language and then watches for new releases. The lists come from
 [top-pypi-packages](https://github.com/hugovk/top-pypi-packages) and [npm-high-impact](https://github.com/wooorm/npm-high-impact). You can
 ask for any other package in the search box.
+
+## The map
+
+[rattlefive.com/#/map](https://rattlefive.com/#/map) puts every package we've read in one place. There's a city each for Rust, Python and
+JavaScript. Each building is one package, colored by its result, and the most downloaded ones stand nearest the middle.
+
+- See it flat, turn it in 3D, or walk the streets.
+- A building's height shows its lines of code or how many packages use it.
+- Pick a package and its links light up: white for the ones it uses, orange for the ones that use it.
+- Each package has its own link, such as [rattlefive.com/#/map/python/requests](https://rattlefive.com/#/map/python/requests).
+
+The links are the ones that packages list themselves, and a link shows only when we've read both ends. Links between Rust crates aren't
+collected yet. The map grows as we read more packages, and it's redrawn every 10 minutes at most.
 
 ## For AI agents
 
@@ -230,6 +244,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `server.py` | The scan loop, the live event stream and the small web API |
 | `scanner/` | Downloads, malware rules, license checks and the registry |
 | `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
+| `scanner/atlas.py`, `web/map.js` | The map: what it draws, and the page that draws it |
 | `scanner/holders.py`, `web/holders.js` | Holders' sign-in and votes |
 | `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |
 | `reach/` | The Python and JavaScript check: `python.py` and `javascript.py` read the code, `worker.py` goes through the packages |

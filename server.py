@@ -27,6 +27,7 @@ from rattle_stage.precheck import Prechecker
 from reach import sources as packages
 from reach.store import Store
 from reach.worker import Reacher
+from scanner.atlas import Atlas
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
 from scanner.holders import STAY, Holders, No
@@ -52,7 +53,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
 
 
 class Hub:
@@ -472,7 +473,7 @@ LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages a
 def make_handler(hub, registry, worker, holders=None, store=None):
     book = worker.book
     store = store or Store(registry)
-    agents = Agents(book, store, worker)
+    agents, atlas = Agents(book, store, worker), Atlas(book, store)
     holders = holders or Holders(registry, book)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
@@ -552,6 +553,15 @@ def make_handler(hub, registry, worker, holders=None, store=None):
             lang, name = args.get("language", [""])[0], args.get("name", [""])[0][:214]
             row = store.one(lang, name) if lang in packages.LANGUAGES and packages.valid(lang, name) else None
             return self._send(200 if row else 404, row or {"error": "not read yet"})
+
+        def map(self):
+            """Everything that the map draws. It's always sent compressed; every browser that can draw it can read that."""
+            data = atlas.gzipped()
+            self.send_response(200)
+            for k, v in (("Content-Type", "application/json"), ("Content-Encoding", "gzip"), ("Content-Length", str(len(data))), ("Cache-Control", "public, max-age=300")):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
 
         def mcp(self):
             """POST /mcp: AI agents. See agents.py."""
@@ -703,6 +713,8 @@ def make_handler(hub, registry, worker, holders=None, store=None):
                 return self._send(200, (HERE / "web" / path[1:]).read_bytes(), STATIC[path])
             if path == "/config.json":
                 return self._send(200, {"public": worker.public})
+            if path == "/api/map":
+                return self.map()
             if path == "/api/registry":
                 return self._send(200, page_lists())
             if path.startswith("/api/repair/"):
@@ -806,6 +818,7 @@ def main():
     store = Store(registry)
     Reacher(store, worker.asked, worker.log, walk=not args.no_packages).start()
     holders = Holders(registry, worker.book, "rattlefive.com" if args.public else f"127.0.0.1:{args.port}")
+    ThreadingHTTPServer.request_queue_size = 128         # the usual 5 is fewer than one page asks for at once, and the rest could be refused
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders, store))
     server.daemon_threads = True
     print(f"terminal at http://127.0.0.1:{args.port}", flush=True)
