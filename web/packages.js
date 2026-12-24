@@ -15,7 +15,8 @@ function makePackages(kit) {
     unclear: "Part of it can't be read or followed, so we can't say what it reaches.",
     flagged: "Something in it needs a person to look before you install it. It isn't proof of malware unless the line below says so.",
   };
-  const START = { q: "", result: "", gained: "", page: 1 };
+  const START = { q: "", result: "", gained: "", proved: "", page: 1 };
+  const PROVER = { python: "Quixote", javascript: "Hail" }, FOLDER = "https://github.com/RattleFive-Dev/RattleFive/tree/main/";
   let lang = "python", state = { ...START }, turn = 0;
   const book = document.getElementById("book"), box = document.getElementById("q");
   const pageOf = (l, name) => `#/${l}/` + name.split("/").map(encodeURIComponent).join("/").replace("%40", "@");
@@ -35,15 +36,15 @@ function makePackages(kit) {
     book.dataset.view = "packages-" + lang;
     const bar = el("div", "b-bar"), chips = el("div", "chips"), missing = el("div", "missing"), wrap = el("div", "b-wrap"), table = el("table", "packages"), head = el("tr"), thead = el("thead"), body = el("tbody"), foot = el("div", "b-foot");
     chips.id = "p-chips"; chips.setAttribute("role", "group"); chips.setAttribute("aria-label", "Result"); missing.id = "p-missing"; missing.hidden = true; body.id = "p-rows"; wrap.id = "p-wrap"; foot.id = "p-foot";
-    const chip = (key, value, text) => { const b = el("button", "chip " + value, text); b.type = "button"; b.dataset.k = key; b.dataset.r = value; b.append(" ", el("b")); b.addEventListener("click", () => show(key === "gained" ? { gained: state.gained ? "" : "1", result: "" } : { result: value, gained: "" })); chips.append(b); };
-    chip("result", "", "All"); for (const [k, text] of RESULTS) chip("result", k, text); chip("gained", "gained", "Newly reaches out");
+    const chip = (key, value, text) => { const b = el("button", "chip " + value, text); b.type = "button"; b.dataset.k = key; b.dataset.r = value; b.append(" ", el("b")); b.addEventListener("click", () => show(key === "result" ? { result: value, gained: "", proved: "" } : { gained: "", proved: "", result: "", [key]: state[key] ? "" : "1" })); chips.append(b); };
+    chip("result", "", "All"); for (const [k, text] of RESULTS) chip("result", k, text); chip("gained", "gained", "Newly reaches out"); chip("proved", "proved", "Proved by " + PROVER[lang]);
     bar.append(chips);
     for (const [c, text] of [["c-name", "Package"], ["c-result", "Result"], ["c-reach", "What it can reach"], ["c-downloads", "Downloads a month"], ["c-at", "Read on"]]) { const th = el("th", c, text); th.scope = "col"; head.append(th); }
     thead.append(head); table.append(thead, body); wrap.append(table); book.replaceChildren(bar, missing, wrap, foot);
   }
   function line(r) {
     const tr = el("tr"), name = el("td", "c-name"), result = el("td", "c-result"), reach = el("td", "c-reach"), to = pageOf(lang, r.name);
-    name.append(link(to, r.name), " ", el("span", "ver", r.version)); result.append(res(r.result));
+    name.append(link(to, r.name), " ", el("span", "ver", r.version)); result.append(res(r.result)); if (r.proved) result.append(" ", el("span", "ver", "+ proof"));
     for (const k of r.reach) reach.append(el("span", "kind" + (r.gained.includes(k) ? " new" : ""), SHORT[k] + (r.gained.includes(k) ? " (new)" : "")));
     tr.append(name, result, reach, el("td", "c-downloads", human(r.downloads)), el("td", "c-at", day(r.at)));
     tr.addEventListener("click", (e) => { if (!e.target.closest("a") && !String(getSelection())) location.hash = to; });
@@ -51,13 +52,13 @@ function makePackages(kit) {
   }
   async function table() {
     const mine = ++turn, $ = (id) => document.getElementById(id); drawFrame();
-    for (const b of $("p-chips").children) { const on = b.dataset.k === "gained" ? !!state.gained : !state.gained && b.dataset.r === state.result; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
+    for (const b of $("p-chips").children) { const on = b.dataset.k !== "result" ? !!state[b.dataset.k] : !state.gained && !state.proved && b.dataset.r === state.result; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); }
     if (document.activeElement !== box) box.value = state.q;
     let r; try { r = await ask("api/packages?" + new URLSearchParams({ language: lang, ...state })); } catch (e) { r = { ok: false }; }
     if (mine !== turn || !$("p-rows")) return;
     if (!r.ok) { $("p-rows").replaceChildren(); $("p-foot").replaceChildren(trouble()); return; }
     const d = r.body, every = Object.values(d.counts).reduce((a, b) => a + b, 0);
-    for (const b of $("p-chips").children) b.querySelector("b").textContent = num(b.dataset.k === "gained" ? d.gained : b.dataset.r ? d.counts[b.dataset.r] : every);
+    for (const b of $("p-chips").children) b.querySelector("b").textContent = num(b.dataset.k !== "result" ? d[b.dataset.k] : b.dataset.r ? d.counts[b.dataset.r] : every);
     $("p-rows").replaceChildren(...d.rows.map(line)); $("p-wrap").scrollTop = 0;
     const m = $("p-missing"); m.hidden = !d.missing; m.replaceChildren();
     if (d.missing) m.append(el("span", null, `We haven't read ${d.missing.name} yet.`), button("Check it", () => submit(d.missing.name, lang)));
@@ -77,6 +78,11 @@ function makePackages(kit) {
     }
     if (r.before) parts.push(el("p", "says small", r.gained.length ? `We compared it with ${r.before}, the release before it. What's marked new wasn't in that one.` : `We compared it with ${r.before}, the release before it, and it doesn't reach anything new.`));
     if (steps.children.length) parts.push(steps);
+    if (r.proved) {
+      const js = r.language === "javascript", more = el("p", "says small"); more.append(link(FOLDER + r.proved.by.toLowerCase(), "How it works and what it doesn't cover"));
+      parts.push(el("h3", null, `Proved by ${r.proved.by}`), el("p", "says", `${js ? "Loading this version in Node" : "Importing this version"}, and calling anything in it, can't use the network, files, other programs or environment variables${js ? " (apart from reading NODE_ENV)" : ""}, unless the code calling it hands it something that can.`),
+        el("p", "says small", `Two separate programs agreed on ${day(Date.parse(r.proved.on + "T12:00:00Z") / 1000)}${r.needs.length ? ", with the releases of the packages it uses that we had then" : ""}. ${r.result === "reaches" ? "The list above also counts files that you don't load when you use it, such as tests and command-line programs. The proof leaves those out. " : ""}It's our own method, and nobody outside the project has reviewed it. It doesn't mean that the package is safe.`), more);
+    }
     const known = r.advisories;
     if (known && known.length) {
       const ul = el("p", "says reports"); for (const id of known.slice(0, 12)) ul.append(link("https://osv.dev/vulnerability/" + encodeURIComponent(id), id), " ");
@@ -90,7 +96,7 @@ function makePackages(kit) {
     fact("Downloads in a month", num(r.downloads)); fact("Code files read", num(r.files)); fact("Lines read", num(r.lines)); fact("Released", r.released); fact("Read on", day(r.at)); fact("What we read", r.file);
     fact("Security reports", known == null ? "We couldn't reach OSV to look" : known.length ? null : "none known to OSV");
     const links = el("p", "links"); links.append(link(address(r.name), "On " + home), link("#/map" + pageOf(r.language, r.name).slice(1), "See it on the map"), button("Copy link", async (b) => { try { await navigator.clipboard.writeText(location.href); b.textContent = "Copied"; } catch (e) { b.textContent = "Copy it from the address bar"; } setTimeout(() => { b.textContent = "Copy link"; }, 1800); }));
-    parts.push(facts, links, el("p", "says small", "This is a reading and not a proof. We never run the code, and code can be written to hide what it does. It isn't the same as Verified, which only Rust packages can be."));
+    parts.push(facts, links, el("p", "says small", (r.proved ? "Everything else on this page is a reading and not a proof. " : "This is a reading and not a proof. ") + "We never run the code, and code can be written to hide what it does. It isn't the same as Verified, which only Rust packages can be."));
     frame(...parts); document.title = `${r.name} · Rattle 5`;
   }
   async function one(l, name) {

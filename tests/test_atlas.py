@@ -4,7 +4,6 @@ import json
 import pathlib
 import sys
 import unittest
-from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent))
 from reach.store import Store  # noqa: E402
@@ -39,11 +38,10 @@ class AtlasTests(unittest.TestCase):
         self.assertEqual(d["rust"]["names"], [])
 
     def test_proved_is_only_for_the_very_release(self):
-        with mock.patch.object(atlas, "PROVED") as p:
-            p.read_text.return_value = json.dumps({"python": {"click": "8.1", "Flask": "3.0"}})
-            self.assertEqual(self.atlas.draw()["python"]["p"], [0])
-            p.read_text.side_effect = OSError
-            self.assertEqual(self.atlas.draw()["python"]["p"], [])
+        self.assertEqual(self.atlas.draw()["python"]["p"], [])
+        self.store.proved.found = {("python", "click", "8.1"): "2026-12-24", ("python", "flask", "3.0"): "2026-12-24"}
+        self.assertEqual(self.atlas.draw()["python"]["p"], [0])
+        self.assertEqual(self.atlas.draw()["javascript"]["p"], [])
 
     def test_one_drawing_is_shared(self):
         first = self.atlas.gzipped()

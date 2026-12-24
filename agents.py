@@ -21,7 +21,7 @@ WAITING = threading.BoundedSemaphore(24)
 LANGUAGES = {"rust": "crates.io", "python": "PyPI", "javascript": "npm"}
 INSTRUCTIONS = ("Rattle 5 reads public packages and never runs them. Before you add a dependency, call check_package. For a whole lock file, call check_project. "
                 "Rust packages may be verified: Rattle's compiler proved that they have no undefined behaviour. Python and JavaScript packages get a reach check, which is a reading and not a proof: "
-                "whether the code uses the network, files, other programs and so on, and what is new since the release before. No answer here means that a package is safe.")
+                "whether the code uses the network, files, other programs and so on, and what is new since the release before. A few of them also have a proof by Quixote or Hail, our own tools, for that very release; the proved field says so. No answer here means that a package is safe.")
 RUST = {
     "verified": "Verified: Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
     "passed": "Rattle's compiler passed it, but we don't count it as verified.", "turned_down": "Turned down: it uses something Rattle's compiler doesn't accept yet. That isn't a sign of a bug.",
@@ -31,6 +31,9 @@ REACH = {
     "flagged": "Flagged: something in it needs a person to look before you install it.", "reaches": "Its own code reaches outside itself. The list says how.",
     "unclear": "We can't tell: some of it can't be read or followed.", "leans": "Its own code keeps to itself, as far as we can read. It uses other packages, which may not.",
     "closed": "It keeps to itself, as far as we can read: no network, files, other programs or environment variables."}
+PROVED = {lang: f"{by}, our own tool, proved on the release named here that {how}, and calling anything in it, can't use the network, files, other programs or environment variables{but}, unless the code calling it hands it something that can. "
+                "It leaves out tests and command-line programs. Nobody outside the project has reviewed the method, and it doesn't mean that the package is safe."
+          for lang, by, how, but in (("python", "Quixote", "importing it", ""), ("javascript", "Hail", "loading it in Node", " (apart from reading NODE_ENV)"))}
 
 NAME = {"type": "string", "minLength": 1, "maxLength": 214}
 LANGUAGE = {"type": "string", "enum": list(LANGUAGES), "description": "rust for crates.io, python for PyPI, javascript for npm"}
@@ -94,6 +97,7 @@ class Agents:
         return {"language": lang, "name": tidy(r["name"]), "version": tidy(r["version"]), "result": r["result"], "means": REACH[r["result"]] + (f" {r['note']}" if r["note"] else ""),
                 "reaches": [{"kind": k, "means": KINDS[k], "times": r["reach"][k]["count"]} for k in KINDS if k in r["reach"]],
                 "flags": [f["title"] for f in r["flags"]],
+                "proved": r["proved"] and {**r["proved"], "means": PROVED[lang]},
                 "new_since": {"version": tidy(r["before"]), "kinds": [KINDS[k] for k in r["gained"]]} if r["before"] else None,
                 "security_reports": r["advisories"], "uses": [{"name": tidy(n["name"]), "result": n["result"]} for n in r["needs"][:40]], "downloads_last_month": r["downloads"],
                 "read_on": time.strftime("%Y-%m-%d", time.gmtime(r["at"])), "page": f"{self.site}/#/{lang}/{tidy(r['name'])}"}

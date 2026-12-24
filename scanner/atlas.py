@@ -4,7 +4,6 @@ One short list for each fact, so that 40,000 packages fit in a few hundred kilob
 """
 import gzip
 import json
-import pathlib
 import threading
 import time
 
@@ -13,7 +12,6 @@ from reach.kinds import RESULTS as REACH
 from .book import RESULTS as RUST
 
 KEEP = 600                  # seconds that one drawing of the map is reused
-PROVED = pathlib.Path(__file__).parent.parent / "data" / "proved.json"          # {"python": {name: version}, ...}, only in test copies for now
 
 
 class Atlas:
@@ -39,9 +37,8 @@ class Atlas:
             out[lang] = self.city(REACH, rows, lang)
         return out
 
-    @staticmethod
-    def city(results, rows, lang=None):
-        """names, r: the result as a place in `results`, d: downloads, l: lines, u: the places of the packages that it uses, m: how many more it uses that we haven't read"""
+    def city(self, results, rows, lang=None):
+        """names, r: the result as a place in `results`, d: downloads, l: lines, u: the places of the packages that it uses, m: how many more it uses that we haven't read, p: the places of the proved ones"""
         rows = sorted(rows, key=lambda r: (-(r[3] or 0), r[0]))
         out = {"results": list(results), "names": [r[0] for r in rows], "r": "".join(str(results.index(r[2])) for r in rows), "d": [r[3] for r in rows], "l": [r[4] for r in rows]}
         if lang:
@@ -49,9 +46,5 @@ class Atlas:
             needs = [{sources.key(lang, n) for n in r[5]} - {sources.key(lang, r[0])} for r in rows]
             out["u"] = [sorted(at[n] for n in some if n in at) for some in needs]
             out["m"] = [sum(n not in at for n in some) for some in needs]
-            try:
-                proved = json.loads(PROVED.read_text()).get(lang, {})
-            except (OSError, ValueError):
-                proved = {}
-            out["p"] = [i for i, r in enumerate(rows) if proved.get(r[0]) == r[1]]          # only the very release that was proved
+            out["p"] = [i for i, r in enumerate(rows) if self.store.proved.get(lang, r[0], r[1])]          # only the very release that was proved
         return out

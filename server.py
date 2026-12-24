@@ -540,12 +540,12 @@ def make_handler(hub, registry, worker, holders=None, store=None):
                                                     "tried": bool(ids) and holders.was_tried(book.records[ids[0]])})
 
         def packages(self, args):
-            """Python and JavaScript. The table: /api/packages?language=&q=&result=&gained=&page="""
+            """Python and JavaScript. The table: /api/packages?language=&q=&result=&gained=&proved=&page="""
             get = lambda k, d="": args.get(k, [d])[0]
             lang, q, page = get("language"), get("q").strip()[:200], get("page", "1")
             if lang not in packages.LANGUAGES:
                 return self._send(400, {"error": "language has to be python or javascript"})
-            out = store.find(lang, q, get("result"), get("gained") == "1", int(page) if page.isdecimal() and len(page) < 7 else 1)
+            out = store.find(lang, q, get("result"), get("gained") == "1", int(page) if page.isdecimal() and len(page) < 7 else 1, get("proved") == "1")
             missing = q and packages.valid(lang, q) and not store.has(lang, q)
             return self._send(200, {**out, "missing": {"kind": lang, "name": q} if missing else None})
 

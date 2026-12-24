@@ -1,8 +1,10 @@
 """Python and JavaScript on the site: what's kept, the line of checks, the pages' addresses, the MCP server for AI agents, and lock files."""
 import json
 import os
+import pathlib
 import shutil
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -14,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import agents  # noqa: E402
 import server  # noqa: E402
 from reach import sources, worker  # noqa: E402
+from reach.proved import Proved  # noqa: E402
 from reach.store import Store  # noqa: E402
 from scanner import asked  # noqa: E402
 from scanner.registry import Registry  # noqa: E402
@@ -80,6 +83,36 @@ class PackageTests(unittest.TestCase):
         self.assertEqual([x["name"] for x in self.store.find("python")["rows"]], ["alpha", "beta"])
         self.assertEqual([x["name"] for x in self.store.find("python", gained=True)["rows"]], ["alpha"])
         self.assertEqual((self.store.find("python", "%")["total"], self.store.find("python", "BET")["total"], self.store.find("javascript")["total"]), (0, 1, 0))
+
+    def test_a_proof_belongs_to_one_release(self):
+        for lang, name in (("python", "alpha"), ("python", "beta"), ("javascript", "@s/gamma")):
+            self.reacher.check(lang, name)
+        self.assertIsNone(self.call("/api/package?language=python&name=beta")[1]["proved"])
+        self.assertEqual(self.call("/api/packages?language=python&proved=1")[1]["total"], 0)
+        self.store.proved.found = {("python", "beta", "2.0"): "2026-12-24", ("python", "alpha", "1.0"): "2026-12-24"}          # alpha has had a release since
+        self.store.kept.clear()
+        self.assertEqual(self.call("/api/package?language=python&name=beta")[1]["proved"], {"by": "Quixote", "on": "2026-12-24"})
+        self.assertIsNone(self.call("/api/package?language=python&name=alpha")[1]["proved"])
+        d = self.call("/api/packages?language=python&proved=1")[1]
+        self.assertEqual(([r["name"] for r in d["rows"]], d["total"], d["proved"], d["rows"][0]["proved"]), (["beta"], 1, 1, True))
+        self.assertEqual(self.call("/api/packages?language=python")[1]["total"], 2)
+        self.assertEqual(self.call("/api/packages?language=javascript&proved=1")[1]["total"], 0)
+        told = agents.Agents(self.site.book, self.store, self.site)
+        self.assertIn("Quixote", told.reach("python", "beta")["proved"]["means"])
+        self.assertIsNone(told.reach("python", "alpha")["proved"])
+
+    def test_only_what_both_programs_passed_is_a_proof(self):
+        def r(name, **k):
+            return json.dumps({"name": name, "version": "1", "proved": True, "prover": True, "checker": True, **k})
+        with tempfile.TemporaryDirectory() as d:
+            folder = pathlib.Path(d) / "quixote" / "results"
+            folder.mkdir(parents=True)
+            (folder / "2026-01-01.jsonl").write_text("\n".join([r("Zope.Event"), r("no", proved=False), r("half", checker=False), r("later")]), encoding="utf-8")
+            (folder / "2026-01-02.jsonl").write_text(r("later", proved=False), encoding="utf-8")
+            p = Proved(d)
+        self.assertEqual(p.found, {("python", "zope-event", "1"): "2026-01-01"})
+        self.assertEqual((p.get("python", "zope_event", "1"), p.get("python", "zope.event", "2"), p.get("rust", "zope.event", "1")), ({"by": "Quixote", "on": "2026-01-01"}, None, None))
+        self.assertEqual([len(Proved().releases(lang)) for lang in ("python", "javascript")], [77, 163])          # the results in this repo
 
     def test_a_malware_report_flags_it(self):
         self.reports["beta"] = ["GHSA-1", "MAL-2026-1"]

@@ -5,6 +5,7 @@ import time
 
 from . import sources
 from .kinds import KINDS, RESULTS
+from .proved import Proved
 
 PER_PAGE = 50
 SCHEMA = """
@@ -16,8 +17,8 @@ CREATE INDEX IF NOT EXISTS packages_find ON packages (lang, key, result, gained,
 
 
 class Store:
-    def __init__(self, registry):
-        self.reg = registry
+    def __init__(self, registry, proved=None):
+        self.reg, self.proved = registry, proved or Proved()
         self.kept, self.lock = {}, threading.Lock()
         with registry.lock:
             registry.db.executescript(SCHEMA)
@@ -48,7 +49,7 @@ class Store:
         if not found:
             return None
         name, version, result, gained, downloads, at, data = found[0]
-        out = {"language": lang, "name": name, "version": version, "result": result, "downloads": downloads, "at": at, **json.loads(data)}
+        out = {"language": lang, "name": name, "version": version, "result": result, "downloads": downloads, "at": at, **json.loads(data), "proved": self.proved.get(lang, name, version)}
         out["gained"] = [g for g in gained.split(",") if g]
         out["needs"] = [{"name": n, "result": r and r["result"], "version": r and r["version"]} for n, r in zip(out["needs"], self.versions(lang, [[n, ""] for n in out["needs"]]))]
         return out
@@ -62,9 +63,9 @@ class Store:
                 have[k] = {"name": r[0], "version": r[1], "result": r[2], "gained": [g for g in r[3].split(",") if g], "downloads": r[4], "reach": list(json.loads(r[5])["reach"])}
         return [have.get(k) for k in keys]
 
-    def find(self, lang, q="", result="", gained=False, page=1):
+    def find(self, lang, q="", result="", gained=False, page=1, proved=False):
         """One page of the table, most used first, and how many packages each result has under the same search."""
-        ask = (lang, q, result, gained, page)
+        ask = (lang, q, result, gained, page, proved)
         with self.lock:
             kept = self.kept.get(ask)
             if kept and time.time() - kept[0] < 5:
@@ -75,6 +76,11 @@ class Store:
             args.append("%" + "".join("!" + c if c in "!%_" else c for c in sources.key(lang, q)) + "%")
         counts = dict.fromkeys(RESULTS, 0) | dict(self._rows(f"SELECT result, COUNT(*) FROM packages WHERE {where} GROUP BY result", args))
         fresh = self._rows(f"SELECT COUNT(*) FROM packages WHERE {where} AND gained != ''", args)[0][0]
+        pairs = self.proved.releases(lang)
+        among = f" AND (key, version) IN (VALUES {','.join(['(?,?)'] * len(pairs))})" if pairs else " AND 0", [x for p in pairs for x in p]
+        sure = self._rows(f"SELECT COUNT(*) FROM packages WHERE {where}{among[0]}", (*args, *among[1]))[0][0]
+        if proved:
+            where, args = where + among[0], args + among[1]
         if result in RESULTS:
             where += " AND result=?"
             args.append(result)
@@ -87,9 +93,9 @@ class Store:
                           (*args, sources.key(lang, q), PER_PAGE, (page - 1) * PER_PAGE))
         found = {k: r for k, *r in self._rows(f"SELECT key, name, version, result, gained, downloads, at, data FROM packages WHERE lang=? AND key IN ({','.join('?' * len(keys))})", (lang, *(k for k, in keys)))}
         rows = [found[k] for k, in keys if k in found]          # in two steps, so that sorting never has to read the saved answers
-        out = {"language": lang, "total": total, "page": page, "pages": pages, "counts": counts, "gained": fresh, "rows": []}
+        out = {"language": lang, "total": total, "page": page, "pages": pages, "counts": counts, "gained": fresh, "proved": sure, "rows": []}
         for name, version, res, new, downloads, at, data in rows:
-            out["rows"].append({"name": name, "version": version, "result": res, "gained": [g for g in new.split(",") if g], "downloads": downloads, "at": at,
+            out["rows"].append({"name": name, "version": version, "result": res, "gained": [g for g in new.split(",") if g], "downloads": downloads, "at": at, "proved": bool(self.proved.get(lang, name, version)),
                                 "reach": [k for k in KINDS if k in json.loads(data)["reach"]]})
         with self.lock:
             if len(self.kept) > 200:

@@ -18,7 +18,7 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
 | Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 12,763 crate versions run so far: 8,652 verified |
 | Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
-| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. 77 of 984 Python packages and 163 of 995 JavaScript packages proved. Not on the site |
+| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. 77 of 984 Python packages and 163 of 995 JavaScript packages proved |
 | Map | Draws every package we've read as a building in a city, with lines between the ones that use each other | Live |
 | Chains | Draws one day on five blockchains as places, with a building for each contract and roads between the ones used together | Live. A snapshot, not a check |
 | AI agents | An MCP server that answers questions about packages in all three languages | Live |
@@ -74,6 +74,9 @@ answer is no, so "not proved" doesn't mean that something is wrong. They never r
 
 This is our own method, not Rattle, and nobody outside the project has reviewed it. Each folder's README has the exact claim, what it
 doesn't cover, and every result.
+
+The site marks a package only when the release it shows is the very one that was proved: with "+ proof" in the tables, a note on
+the package's page and a white square on its roof on the map. When a new release comes out, the mark goes until that one is proved too.
 
 ## The map
 
@@ -289,6 +292,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `scanner/holders.py`, `web/holders.js` | Holders' sign-in and votes |
 | `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |
 | `reach/` | The Python and JavaScript check: `python.py` and `javascript.py` read the code, `worker.py` goes through the packages |
+| `reach/proved.py` | Reads what Quixote and Hail proved, for the marks on the site |
 | `agents.py` | The MCP server for AI agents |
 | `quixote/`, `hail/` | The provers for Python and JavaScript, each with its own README, tests and results |
 | `web/lock.js`, `web/example.lock` | Reads a project's lock file in the browser, and tokio's `Cargo.lock` as an example |
