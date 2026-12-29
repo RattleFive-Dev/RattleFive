@@ -248,13 +248,17 @@ function makeMap(kit) {
   function visit(p, quick) { if (view === "walk") return go(front(p), quick); const kin = [...p.uses, ...p.used].slice(0, 60), r = Math.max(6, ...kin.map((q) => Math.hypot(q.x - p.x, q.z - p.z))); const span = clamp(r * (view === "fly" ? 1.7 : 2.2), 16, 90), low = W > 760 ? 0 : span * 0.13, yaw = view === "fly" ? cam.yaw : 0; go({ x: p.x - Math.sin(yaw) * low, z: p.z + Math.cos(yaw) * low, span }, quick); }
 
   // ---------- through time (time.js) ----------
-  const byName = new Map();
+  const byName = new Map(), findOne = (lang, name) => { if (!byName.size) for (const p of world.all) byName.set(p.city.lang + "/" + p.name, p); return byName.get(lang + "/" + name); };
   const time = makeTime(kit, {
     world: () => world, focus: () => focus, again, card, light: () => draw && draw.light(), here: () => picked ? mapOf(picked) : "#/map", open: (p) => open(p),
-    find(lang, name) { if (!byName.size) for (const p of world.all) byName.set(p.city.lang + "/" + p.name, p); return byName.get(lang + "/" + name); },
+    find: (lang, name) => findOne(lang, name),
     recolor() { if (draw) { draw.colors(); draw.light(); } },
     lines(p, uses, used) { if (p !== picked || !draw) return; near = new Set([p, ...p.uses, ...p.used, ...uses, ...used]); draw.lines([...uses.map((q) => [p, q, 1]), ...used.map((q) => [q, p, 2])].filter(([a, b]) => !a.gone && !b.gone)); draw.light(); again(); },
   });
+
+  // ---------- saved walks (walks.js) ----------
+  const walks = makeWalks(kit, { find: (l, n) => findOne(l, n), card, view: () => view, see: (v) => { if (v !== view) see(v, true); }, month: () => new URLSearchParams(time.query()).get("month") || "", land: () => land(),
+    open(p, month) { if (!p || month === undefined) return open(p); const to = mapOf(p) + (month ? "?month=" + month : ""); if (location.hash === to) choose(p); else location.hash = to; } });
 
   // ---------- the page ----------
   function choose(p, to = true) { if (draw) draw.lines([]); picked = p; near = new Set(p ? [p, ...p.uses, ...p.used] : []); if (draw) draw.light(); card(); if (p && to) visit(p); again(); }
@@ -270,7 +274,7 @@ function makeMap(kit) {
   const open = (p) => { const to = (p ? mapOf(p) : "#/map") + time.query(); if (location.hash === to) choose(p); else location.hash = to; };
   function card() {
     const box = root.card, p = picked, key = (c) => { const i = el("i", "swatch"); i.style.background = c; return i; }, name = (q, n) => { const li = el("li"), b = el("button", null, q.name); b.type = "button"; b.addEventListener("click", () => open(q)); li.append(b); if (n) li.append(el("span", null, n)); return li; };
-    root.classList.toggle("picked", !!p); box.replaceChildren(); if (!p && time.card(box, null)) { root.classList.add("picked"); box.hidden = false; box.scrollTop = 0; return; }
+    root.classList.toggle("picked", !!p); box.replaceChildren(); if (walks.card(box, p) || !p && !box.children.length && time.card(box, null)) { root.classList.add("picked"); box.hidden = false; box.scrollTop = 0; return; }
     if (p) {
       const shut = el("button", "shut", "×"); shut.type = "button"; shut.setAttribute("aria-label", "Close"); shut.addEventListener("click", () => open(null));
       const early = time.says() && p.unchecked, res = el("p", "res " + (early ? "held" : p.result), early ? `Not checked by then. Today: ${says(p.city.lang, p.result)}` : says(p.city.lang, p.result)), page = link(pageOf(p), "Open its page"); page.className = "go"; stepper(box, p); box.append(shut, el("h2", null, p.name), res);
@@ -350,7 +354,7 @@ function makeMap(kit) {
 
   function land() {
     const [path, query = ""] = wanted.split("?"), m = path.match(/^(rust|python|javascript)\/(.+)$/), c = m && world.cities.find((x) => x.lang === m[1]); let name = m ? m[2] : ""; try { name = name.split("/").map(decodeURIComponent).join("/"); } catch (e) { name = ""; }
-    const p = c && c.buildings.find((b) => b.name === name); if (p !== (picked || undefined)) choose(p || null); time.land(query); document.title = (p ? p.name + " · Map" : "Map") + " · Rattle 5"; again();
+    const p = c && c.buildings.find((b) => b.name === name); if (p !== (picked || undefined)) choose(p || null); time.land(query); walks.land(query); document.title = (p ? p.name + " · Map" : "Map") + " · Rattle 5"; again();
   }
   async function show(rest) {
     wanted = rest; if (book.dataset.view !== "map" || !book.contains(root)) { book.dataset.view = "map"; book.replaceChildren(root || el("div", "b-note", "Drawing the map…")); }
@@ -359,7 +363,7 @@ function makeMap(kit) {
     frameUp(); if (book.dataset.view === "map") book.replaceChildren(root);
     let ok = false; try { ok = start(root.canvas); } catch (e) { console.error(e); }
     if (!ok) { world = null; root = null; loading = null; if (book.dataset.view === "map") book.replaceChildren(el("div", "b-note", "Your browser can't draw the map. The Rust, Python and JavaScript tabs have the same packages as tables.")); return; }
-    root.fit(); fit(); cam = { ...cam, ...whole() }; see("map", true); root.legend(); root.cities.children[0].classList.add("on"); card(); if (book.dataset.view === "map") land(); time.start(root, root.bar, wanted.split("?")[1] || "");
+    root.fit(); fit(); cam = { ...cam, ...whole() }; see("map", true); root.legend(); root.cities.children[0].classList.add("on"); card(); if (book.dataset.view === "map") land(); time.start(root, root.bar, wanted.split("?")[1] || ""); walks.start(root.bar);
   }
-  return { show, search, stop() { held.clear(); time.stop(); } };
+  return { show, search, stop() { held.clear(); time.stop(); walks.stop(); } };
 }

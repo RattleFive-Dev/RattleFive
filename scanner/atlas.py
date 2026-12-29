@@ -17,6 +17,7 @@ KEEP = 600                  # seconds that one drawing of the map is reused
 class Atlas:
     def __init__(self, book, store):
         self.book, self.store, self.lock, self.made, self.body = book, store, threading.Lock(), None, b""
+        self.listed, self.list = None, b""
 
     def gzipped(self):
         """The answer to /api/map. One request makes it and the others share it."""
@@ -24,6 +25,20 @@ class Atlas:
             if self.made is None or time.monotonic() - self.made > KEEP:
                 self.body, self.made = gzip.compress(json.dumps(self.draw(), separators=(",", ":")).encode(), 6), time.monotonic()
             return self.body
+
+    def versions(self):
+        """The answer to /api/versions, the same for everybody: {language: {name: [newest version we've read, what was said about it]}}. A browser
+        compares it with the packages that someone watches, so that nobody has to tell us which those are."""
+        with self.lock:
+            if self.listed is None or time.monotonic() - self.listed > KEEP:
+                with self.book.lock:
+                    out = {"rust": {r["name"]: [r["version"], r["result"]] for r in self.book.records.values() if r["source"] == "crates"}}
+                for lang in ("python", "javascript"):
+                    tried = self.store.proved.tried
+                    out[lang] = {key: [v, "flagged" if result == "flagged" else "proved" if self.store.proved.get(lang, name, v) else "unproved" if (lang, key, v) in tried else "waiting"]
+                                 for key, name, v, result in self.store._rows("SELECT key, name, version, result FROM packages WHERE lang=?", (lang,))}
+                self.list, self.listed = gzip.compress(json.dumps(out, separators=(",", ":")).encode(), 6), time.monotonic()
+            return self.list
 
     def draw(self):
         with self.book.lock:

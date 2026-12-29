@@ -59,7 +59,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/world.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
+          "/lock.js": "text/javascript; charset=utf-8", "/walks.js": "text/javascript; charset=utf-8", "/watch.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/world.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
           "/icon.svg": "image/svg+xml", "/card.jpg": "image/jpeg", "/robots.txt": "text/plain; charset=utf-8"}
 
 
@@ -607,9 +607,9 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             row = store.one(lang, name) if lang in packages.LANGUAGES and packages.valid(lang, name) else None
             return self._send(200 if row else 404, {**row, "picked": [{**p, "lane": lang} for p in holders.rounds_of(row["name"], lang)]} if row else {"error": "not read yet"})
 
-        def map(self):
+        def map(self, data=None):
             """Everything that the map draws. It's always sent compressed; every browser that can draw it can read that."""
-            data = atlas.gzipped()
+            data = data or atlas.gzipped()
             self.send_response(200)
             for k, v in (("Content-Type", "application/json"), ("Content-Encoding", "gzip"), ("Content-Length", str(len(data))), ("Cache-Control", "public, max-age=300")):
                 self.send_header(k, v)
@@ -773,6 +773,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
                 return self._send(200, {"public": worker.public, "features": sorted(past.on) if past else []})
             if path.startswith(("/api/history/", "/api/people/", "/api/proofs/")):
                 return self.past(urllib.parse.unquote(path[:400]), query)
+            if path == "/api/versions" and past and "watches" in past.on:
+                return self.map(atlas.versions())
             if path == "/api/map":
                 return self.map()
             if path == "/api/registry":

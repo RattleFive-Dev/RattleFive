@@ -101,7 +101,7 @@
 
   // ---------- one page ----------
   function frame(...parts) {
-    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : back === "#/holders" ? "← Holders" : /^#\/(python|javascript)/.test(back) ? "← " + packages.LANGS[langOf(back)][0] : "← Rust"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
+    book.dataset.view = "one"; const page = el("div", "one"), home = link(back, back === "#/project" ? "← Your project" : back === "#/holders" ? "← Holders" : back === "#/watching" ? "← What you watch" : /^#\/(python|javascript)/.test(back) ? "← " + packages.LANGS[langOf(back)][0] : "← Rust"); home.className = "home"; page.append(home, ...parts); book.replaceChildren(page); book.scrollTop = 0;
   }
   const SAYS = {
     verified: () => "Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
@@ -147,7 +147,7 @@
     if (/^https:\/\/github\.com\//.test(r.url)) links.append(link(r.sha ? `${r.url}/tree/${r.sha}${m.path ? "/" + m.path : ""}` : r.url, "Source on GitHub"));
     const copy = el("button", "go", "Copy link"); copy.type = "button";
     copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Copy it from the address bar"; } setTimeout(() => { copy.textContent = "Copy link"; }, 1800); });
-    links.append(copy);
+    links.append(copy); if (m.crate) links.append(watch.button("rust", name));
     frame(head, verdict, says, holders.crate(r, name), steps, ...holders.beside(r.beside), ...others, m.crate ? evidence.versions("rust", name) : "", facts, links);
     document.title = `${name} · Rattle 5`;
   }
@@ -275,7 +275,7 @@
       const said = `${name}: ${title}.\n` + shown.filter(([k]) => k !== "verified").map(([k, text]) => `${text}: ${num(count[k])}`).join("\n") + `\n${location.origin}${location.pathname}#/project`;
       try { await navigator.clipboard.writeText(said); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Couldn't copy"; } setTimeout(() => { copy.textContent = "Copy summary"; }, 1800);
     });
-    row.append(copy, again);
+    row.append(copy, again, watch.all("rust", rows.map((r) => r.crate)));
     const notes = [`That's ${percent(yes, total)} of the packages it gets from crates.io, at exactly the versions it uses.`];
     if (left) notes.push(`${num(left)} other${left === 1 ? " is" : "s are"} the project's own or from somewhere else, so we didn't look ${left === 1 ? "it" : "them"} up.`);
     page(el("p", "name", name), el("h2", null, title), bar, el("p", "says", notes.join(" ")), holders.project(rows.filter((r) => r.group === "unknown").map((r) => r.crate).filter((c, i, all) => all.indexOf(c) === i)), row, chips, table,
@@ -288,16 +288,17 @@
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) book.classList.remove("over"); });
   addEventListener("drop", (e) => { book.classList.remove("over"); if (here()) { e.preventDefault(); take(e.dataTransfer.files[0]); } });
 
+  const watch = makeWatch({ el, link, num, day, trouble, take: (...parts) => page(...parts) });
   const evidence = makeEvidence({ el, link, num, day, trouble, frame });
   const holders = makeHolders({ el, link, num, human, ask, label, trouble, submit, take: (...parts) => page(...parts) });
-  const packages = makePackages({ el, link, num, human, ask, trouble, submit, frame, page, day, stage, versions: (l, n) => evidence.versions(l, n), route: () => route(), holders: () => holders });
+  const packages = makePackages({ el, link, num, human, ask, trouble, submit, frame, page, day, stage, versions: (l, n) => evidence.versions(l, n), route: () => route(), holders: () => holders, watch });
   const atlas = makeMap({ el, link, num, human, trouble, label, packages: () => packages });
   const langOf = (h) => (h.match(/^#\/(python|javascript)\b/) || [])[1];
 
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|funding|python|javascript|agents|map|receipt)\b/.test(h), chart = /^#\/map\b/.test(h), mine = h.startsWith("#/project"), votes = /^#\/(holders|funding)\b/.test(h), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|funding|watching|python|javascript|agents|map|receipt)\b/.test(h), chart = /^#\/map\b/.test(h), mine = /^#\/(project|watching)\b/.test(h), votes = /^#\/(holders|funding)\b/.test(h), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
     for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes && !lang && !robots && !chart], ["v-map", chart], ["v-python", lang === "python"], ["v-javascript", lang === "javascript"], ["v-agents", robots], ["v-project", mine], ["v-holders", votes]]) {
       $(id).classList.toggle("on", on); if (on) { $(id).setAttribute("aria-current", "page"); const row = $(id).parentNode; if (row.scrollWidth > row.clientWidth) row.scrollLeft = $(id).offsetLeft - row.offsetLeft - 40; } else $(id).removeAttribute("aria-current");
@@ -313,6 +314,7 @@
       if (rest.startsWith("/") && rest.length > 1) { if (langOf(back) !== lang) back = "#/" + lang; return packages.one(lang, rest.slice(1).split("/").map(part).join("/")); }
       packages.list(lang, rest.slice(rest.indexOf("?") < 0 ? rest.length : rest.indexOf("?") + 1)); back = h; return;
     }
+    if (h.startsWith("#/watching")) { turn++; back = "#/watching"; document.title = "What you watch · Rattle 5"; return watch.show(); }
     if (mine) return own();
     if (h.startsWith("#/funding")) { turn++; back = "#/holders"; document.title = "Research · Rattle 5"; return holders.funding(); }
     if (votes) { turn++; back = "#/holders"; document.title = "Holders · Rattle 5"; return holders.show(); }

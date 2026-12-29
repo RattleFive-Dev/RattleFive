@@ -95,7 +95,7 @@ function makePackages(kit) {
     const facts = el("dl", "facts"), fact = (k, v) => { if (v != null && v !== "" && v !== "–") facts.append(el("dt", null, k), el("dd", null, v)); };
     fact("Downloads in a month", num(r.downloads)); fact("Code files read", num(r.files)); fact("Lines read", num(r.lines)); fact("Released", r.released); fact("Read on", day(r.at)); fact("What we read", r.file);
     fact("Security reports", known == null ? "We couldn't reach OSV to look" : known.length ? null : "none known to OSV");
-    const links = el("p", "links"); links.append(link(address(r.name), "On " + home), link("#/map" + pageOf(r.language, r.name).slice(1), "See it on the map"), button("Copy link", async (b) => { try { await navigator.clipboard.writeText(location.href); b.textContent = "Copied"; } catch (e) { b.textContent = "Copy it from the address bar"; } setTimeout(() => { b.textContent = "Copy link"; }, 1800); }));
+    const links = el("p", "links"); links.append(kit.watch.button(r.language, r.name), " ", link(address(r.name), "On " + home), link("#/map" + pageOf(r.language, r.name).slice(1), "See it on the map"), button("Copy link", async (b) => { try { await navigator.clipboard.writeText(location.href); b.textContent = "Copied"; } catch (e) { b.textContent = "Copy it from the address bar"; } setTimeout(() => { b.textContent = "Copy link"; }, 1800); }));
     parts.push(kit.versions(r.language, r.name), facts, links, el("p", "says small", (r.proved ? "Everything else on this page is a reading and not a proof. " : "This is a reading and not a proof. ") + "We never run the code, and code can be written to hide what it does. It isn't the same as Verified, which only Rust packages can be."));
     frame(...parts); document.title = `${r.name} · Rattle 5`;
   }
@@ -129,7 +129,7 @@ function makePackages(kit) {
     const table = el("table", "packages"), notes = [count.flagged ? `${num(count.flagged)} ${count.flagged === 1 ? "is" : "are"} flagged.` : "None are flagged.", `${num(count.reaches || 0)} reach${count.reaches === 1 ? "es outside itself" : " outside themselves"}` + (count.unclear ? `, and we can't tell for ${num(count.unclear)}.` : ".")];
     if (fresh.length) notes.push(`${num(fresh.length)} of them gained something in the version you use: ${fresh.slice(0, 5).map((r) => r.crate).join(", ")}.`);
     if (left) notes.push(`${num(left)} other${left === 1 ? " is" : "s are"} the project's own or from somewhere else, so we didn't look ${left === 1 ? "it" : "them"} up.`);
-    table.append(list); const row = el("p", "links"); row.append(button("Check another", again));
+    table.append(list); const row = el("p", "links"); row.append(button("Check another", again), kit.watch.all(project.language, rows.map((r) => r.crate)));
     page(el("p", "name", name), el("h2", null, `${num(quiet)} of ${num(rows.length)} package${rows.length === 1 ? "" : "s"} ${quiet === 1 ? "keeps to itself" : "keep to themselves"}`), bar, el("p", "says", notes.join(" ")),
       kit.holders().project(rows.filter((r) => !r.had).map((r) => r.crate), language), row, chips, table, el("p", "says small", "This is a reading and not a proof. Where it says \"about\" a version, we've read that one and not the one you use."));
     fill();
