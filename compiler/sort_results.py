@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from rattle_stage import prescan  # noqa: E402
+from rattle_stage.linked import test_lines  # noqa: E402
 from scanner.scan import read_archive  # noqa: E402
 from scanner.sources import CratesIO  # noqa: E402
 
@@ -37,23 +38,6 @@ def left_out(manifest, used):
             seen.add(f)
             todo += table.get(f, [])
     return sorted(f for f in seen if f not in used)
-
-
-def test_lines(source):
-    """The line ranges under #[cfg(test)] or #[test], found by matching braces."""
-    lines, out = source.splitlines(), []
-    for i, line in enumerate(lines):
-        if re.match(r"\s*#\[(cfg\(test\)|cfg\(all\(test|test\])", line):
-            depth, opened = 0, False
-            for j in range(i + 1, len(lines)):
-                depth += lines[j].count("{") - lines[j].count("}")
-                opened |= "{" in lines[j]
-                if (opened and depth <= 0) or (not opened and lines[j].rstrip().endswith(";")):
-                    break
-            else:
-                j = len(lines) - 1
-            out.append((i + 1, j + 1))
-    return out
 
 
 def functions(sources):
