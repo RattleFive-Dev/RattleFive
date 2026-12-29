@@ -43,6 +43,19 @@ class Base(unittest.TestCase):
 
     held = staticmethod(lambda w: 20_000)
 
+    def test_the_numbers_come_along(self):
+        body = (pathlib.Path(__file__).parent.parent / "evidence/counts.json").read_bytes()
+        self.repo[nightly.INDEX] = b""
+        self.night.look()                                                  # there's no such file yet, which is fine
+        self.assertIsNone(self.reg.get_meta("counts"))
+        for bad in (b"{", b"[]", body.replace(b"Python packages, by Quixote", b"<img>"), body.replace(b'"attempts": ', b'"attempts": -')):
+            self.repo["evidence/counts.json"] = bad
+            self.night.look()
+            self.assertIsNone(self.reg.get_meta("counts"))
+        self.repo["evidence/counts.json"] = body
+        self.night.look()
+        self.assertEqual(self.reg.get_meta("counts"), json.loads(body)["counts"])
+
     def read(self, path):
         if path not in self.repo:
             raise urllib.error.HTTPError(path, 404, "no", {}, None)

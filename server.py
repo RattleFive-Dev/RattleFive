@@ -35,6 +35,7 @@ from scanner.atlas import Atlas
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
 from history import counts
+from research import jobs
 from scanner.holders import STAY, Holders, No
 from scanner.projects import Projects
 from scanner.nightly import Nightly
@@ -500,8 +501,9 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
     book = worker.book
     store = store or Store(registry)
     holders = holders or Holders(registry, book)
-    notebook = json.loads((HERE / "evidence/research/notebook.json").read_text("utf-8"))
-    counted = counts.count()                # the result files in this copy of the repo
+    ours = lambda name: (HERE / "evidence" / name).read_text("utf-8") if (HERE / "evidence" / name).is_file() else "{}"
+    notebook = json.loads(ours("research/notebook.json")) or {"backend": jobs.BACKEND, "roles": {}, "jobs": []}
+    counted = counts.valid(ours("counts.json")) or {}         # until the first night brings newer ones
     agents, atlas = Agents(book, store, worker, past=past.past if past and "receipts" in past.on else None, rounds=holders.rounds), Atlas(book, store)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
@@ -779,7 +781,7 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             if path == "/api/versions" and past and "watches" in past.on:
                 return self.map(atlas.versions())
             if path == "/api/counts":
-                return self._send(200, {"now": atlas.counts(), "files": counted})
+                return self._send(200, {"now": atlas.counts(), "files": registry.get_meta("counts") or counted})
             if path == "/api/map":
                 return self.map()
             if path == "/api/registry":

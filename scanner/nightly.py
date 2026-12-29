@@ -20,6 +20,8 @@ import time
 import urllib.error
 import urllib.request
 
+from history import counts
+
 from .book import plain
 
 REPO = "https://raw.githubusercontent.com/RattleFive-Dev/RattleFive/main/"
@@ -117,7 +119,7 @@ class Nightly(threading.Thread):
             if e.code == 404:                       # there hasn't been a night yet
                 return
             raise
-        done = self.reg.get_meta("nightly_done") or []
+        done, new = self.reg.get_meta("nightly_done") or [], False
         for line in index.splitlines():
             m = LINE.fullmatch(line.strip())
             if not m or m[1] in done:
@@ -142,8 +144,20 @@ class Nightly(threading.Thread):
             else:
                 self.crates(rows, path)
             done.append(path)
+            new = True
             self.reg.set_meta("nightly_done", done)
             self.reg.set_meta("nightly_took", self.clock())
+        if new or not self.reg.get_meta("counts"):
+            self.tally()
+
+    def tally(self):
+        """What the repo's files add up to, for the numbers page. If it can't be read, the page keeps the numbers it has, with their date."""
+        try:
+            got = counts.valid(self.read("evidence/counts.json").decode("utf-8"))
+        except (OSError, ValueError):
+            got = None
+        if got:
+            self.reg.set_meta("counts", got)
 
     def crates(self, rows, path=""):
         for row in rows:

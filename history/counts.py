@@ -53,6 +53,20 @@ def count(root=HERE):
     return out
 
 
+def valid(data):
+    """The counts from a counts.json, or None if it isn't one. The site reads it from the repo, so nothing but known words and numbers gets through."""
+    try:
+        got = {k: v for k, v in json.loads(data)["counts"].items() if k in KINDS}
+        for v in got.values():
+            if v["language"] not in ("rust", "python", "javascript") or v["what"] not in WORDS.values() or v["until"] is not None and not re.fullmatch(r"\d{4}-\d\d-\d\d", v["until"]):
+                return None
+            if any(type(v[k]) is not int or v[k] < 0 for k in ("attempts", "versions", "packages", "versions_passed", "packages_passed")):
+                return None
+        return got if len(got) == len(KINDS) else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
 def by_day(root=HERE):
     """What had passed by the end of each day, for Rust crates checked by themselves."""
     seen, out = set(), {}
