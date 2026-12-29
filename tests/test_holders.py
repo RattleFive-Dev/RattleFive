@@ -43,6 +43,7 @@ class Base(unittest.TestCase):
         self.reg.save(row("a/bad", "flagged", crate="bad"))
         self.book = Book(self.reg)
         self.h = Holders(self.reg, self.book, balance=self.balance, clock=lambda: self.now)
+        self.h.rounds.fingerprint = lambda c, v: None
 
     def balance(self, wallet):
         self.reads += 1
@@ -56,6 +57,10 @@ class Base(unittest.TestCase):
         self.held[w.address] = held
         s = self.h.start(w.address, w.address)
         return w, self.h.finish(w.address, s["code"], w.sign(s["text"]))
+
+    def over(self):
+        """Move on to just after the deadline."""
+        self.now = self.h.rounds.now()["closes_at"]
 
     def refused(self, status, act, *args):
         with self.assertRaises(No) as e:
@@ -126,13 +131,13 @@ class SignIn(Base):
 
     def test_the_balance_is_added_up_over_accounts_of_the_right_token(self):
         account = lambda amount, mint=MINT, owner="W": {"account": {"data": {"parsed": {"info": {"mint": mint, "owner": owner, "tokenAmount": {"amount": amount, "decimals": 6}}}}}}
-        answer = {"result": {"value": [account("9999999999"), account("5000000"), account("900000000000", "other"), account("900000000000", owner="X")]}}
+        answer = {"result": {"value": [account("9999999999"), account("4500001"), account("500000"), account("900000000000", "other"), account("900000000000", owner="X")]}}
 
         def urlopen(req, timeout):
             self.assertEqual(json.loads(req.data)["params"][1], {"mint": MINT})
             return mock.MagicMock(__enter__=lambda s: mock.Mock(read=lambda n: json.dumps(answer).encode()))
         with mock.patch("urllib.request.urlopen", urlopen):
-            self.assertEqual(balance_of("W"), 9999 + 5)
+            self.assertEqual(balance_of("W"), 10_005)                   # 9999.999999 + 4.500001 + 0.5: rounded once, at the end
             answer = {"error": {"code": 429}}
             self.assertRaises(KeyError, balance_of, "W")
 
@@ -223,23 +228,28 @@ class Voting(Base):
             self.now += 1
             self.h.vote(c, crate, True)
         self.held[d.address] = 0                            # voted, then moved the tokens on
+        self.assertIn("isn't over", self.refused(409, self.h.close))
+        self.over()
         got = self.h.close()
         self.assertEqual(got, {"round": 1, "voters": 3, "dropped": 1, "picks": [{"crate": "two", "version": "1.0.0", "votes": 2}, {"crate": "four", "version": "1.0.0", "votes": 1}]})
         self.assertEqual(self.h._rows("SELECT COUNT(*) FROM votes"), [(0,)])
         self.reg.record_proof(proof("a/two", "two", "verified"))
         seen = self.h.show("")
         self.assertEqual((seen["round"], seen["votes"]), (2, []))
-        self.assertEqual([(p["name"], p["result"]) for p in seen["past"][0]["picks"]], [("two", "verified"), ("four", "waiting")])
+        self.assertEqual([(p["name"], p["state"]) for p in seen["past"][0]["picks"]], [("two", "queued"), ("four", "queued")])       # its own receipt comes from the night's results
         again = Holders(self.reg, self.book, balance=self.balance)              # after a restart
-        self.assertEqual((again.round, again.rounds_of("two"), again.rounds_of("one")), (2, [1], []))
+        self.assertEqual((again.round, again.rounds_of("two"), again.rounds_of("one")), (2, [{"round": 1, "version": "1.0.0", "state": "queued", "votes": 2}], []))
 
     def test_counting_changes_nothing_when_a_balance_cant_be_read(self):
         (a, ca), (b, cb) = self.enter(), self.enter()
         self.h.vote(ca, "one", True)
         self.h.vote(cb, "two", True)
         self.held[b.address] = None
+        self.over()
         self.refused(503, self.h.close)
-        self.assertEqual((self.h.round, len(self.h.show("")["votes"]), self.h.counting), (1, 2, False))
+        seen = self.h.show("")
+        self.assertEqual((self.h.round, len(seen["votes"]), seen["status"]), (1, 2, "delayed"))
+        self.assertIn("All votes are kept", seen["reason"])
         self.held[b.address] = 10_000
         self.assertEqual(len(self.h.close()["picks"]), 2)
         self.refused(409, self.h.close)
@@ -331,8 +341,10 @@ class Pages(Base):
             self.assertEqual(self.call("/api/holder/close", {"x": 1})[0], 401)
             self.assertEqual(self.call("/api/holder/close", {"x": 1}, c)[0], 401)
             self.assertEqual(self.h.round, 1)
+            self.assertEqual(self.call("/api/holder/close", {"x": 1}, auth="Bearer " + token)[0], 409)          # not before its deadline, even for us
+            self.over()
             self.assertEqual(self.call("/api/holder/close", {"x": 1}, auth="Bearer " + token)[1]["picks"][0]["crate"], "one")
-        self.assertEqual(self.call("/api/crate?crate=one")[1]["picked"], [1])
+        self.assertEqual(self.call("/api/crate?crate=one")[1]["picked"][0]["round"], 1)
         self.assertEqual(self.call("/api/crate?crate=two")[1]["picked"], [])
 
     def test_junk(self):

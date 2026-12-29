@@ -23,11 +23,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .asked import parse
 from .book import plain
+from .rounds import SCHEDULE, Rounds, Schedule
 
 MINT = "7bEb8AZ2rxuBhf73jMXPvAQz39jk4WzLb3HDnizJpump"
 MINIMUM = 10_000          # RFIVE
 VOTES = 3                 # different packages that one wallet can vote for in a round
-TOP = 20                  # packages that go into the next batch when a round is counted
+TOP = 20                  # packages that go first in the next run when a round is counted
 RPC = "https://api.mainnet-beta.solana.com"
 READS, WINDOW = 9, 10.5   # the public server allows 10 reads in any 10 seconds, and counts those it refuses
 MOST_READS = 18           # sign-ins that can wait for a read: about 20 seconds' worth
@@ -40,8 +41,8 @@ MOST = 5000               # sign-ins kept in memory
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS votes (round INTEGER, wallet TEXT, crate TEXT, at REAL, PRIMARY KEY (round, wallet, crate));
-CREATE TABLE IF NOT EXISTS picks (round INTEGER, crate TEXT, version TEXT, votes INTEGER, at REAL, PRIMARY KEY (round, crate));
 """
+OPEN = "EXISTS (SELECT 1 FROM rounds WHERE id=? AND status='open' AND closes_at>?)"           # the deadline holds in the database too, whichever process asks
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -72,12 +73,13 @@ def balance_of(wallet, rpc=None):
                                  {"Content-Type": "application/json", "User-Agent": "rattle5"})
     with urllib.request.urlopen(req, timeout=10) as r:
         got = json.loads(r.read(2_000_000))
-    total = 0
+    total, unit = 0, 1
     for account in got["result"]["value"]:                  # an error answer has no result, and raises here
         info = account["account"]["data"]["parsed"]["info"]
         if info["mint"] == MINT and info["owner"] == wallet:
-            total += int(info["tokenAmount"]["amount"]) // 10 ** int(info["tokenAmount"]["decimals"])
-    return total
+            total += int(info["tokenAmount"]["amount"])
+            unit = 10 ** int(info["tokenAmount"]["decimals"])
+    return total // unit                                     # only rounded once everything is added up
 
 
 class Reader:
@@ -111,17 +113,15 @@ class Reader:
 
 
 class Holders:
-    def __init__(self, registry, book, site="rattlefive.com", balance=None, clock=time.time):
+    def __init__(self, registry, book, site="rattlefive.com", balance=None, clock=time.time, rounds=None):
         self.reg, self.book, self.site, self.balance, self.clock = registry, book, site, balance or Reader(), clock
-        self.lock, self.counting = threading.Lock(), False
+        self.lock = threading.Lock()
         self.texts, self.people = collections.OrderedDict(), collections.OrderedDict()      # code -> text to sign; hash of a cookie -> who
         self.started = collections.defaultdict(collections.deque)
         self.tried = {tuple(line.split()) for line in TRIED.read_text(encoding="utf-8").splitlines() if line and line[0] != "#"}
         with registry.lock:
             registry.db.executescript(SCHEMA)
-        self.picked = collections.defaultdict(list)         # crate -> the rounds that picked it
-        for n, crate in self._rows("SELECT round, crate FROM picks ORDER BY round"):
-            self.picked[crate].append(n)
+        self.rounds = rounds or Rounds(registry, Schedule(os.environ.get("RATTLE5_ROUNDS") or SCHEDULE), clock)
 
     def _rows(self, sql, args=()):
         with self.reg.lock:
@@ -129,7 +129,7 @@ class Holders:
 
     @property
     def round(self):
-        return self.reg.get_meta("holder_round") or 1
+        return self.rounds.number
 
     # ---- signing in ----
     def start(self, visitor, wallet):
@@ -233,8 +233,8 @@ class Holders:
         if on and self.was_tried(r):
             raise No(409, "We've run that one already, and it needs something that our setup can't give it yet.")
         with self.lock:
-            if self.counting:
-                raise No(409, "This round is being counted. The next one opens in a few minutes.")
+            if not self.rounds.now()["voting"]:
+                raise No(409, "This round is over. The next one opens when it's counted.")
             n, mine = self.round, None
             if on:
                 mine = [c for c in self._mine(wallet) if c != r["name"]]
@@ -242,9 +242,9 @@ class Holders:
                     raise No(409, f"You've used all {VOTES} votes. Take one back to vote for this.")
             with self.reg.lock:
                 if on:
-                    self.reg.db.execute("INSERT OR IGNORE INTO votes VALUES (?,?,?,?)", (n, wallet, r["name"], self.clock()))
+                    self.reg.db.execute(f"INSERT OR IGNORE INTO votes SELECT ?,?,?,? WHERE {OPEN}", (n, wallet, r["name"], self.clock(), n, self.clock()))
                 else:
-                    self.reg.db.execute("DELETE FROM votes WHERE round=? AND wallet=? AND crate=?", (n, wallet, r["name"]))
+                    self.reg.db.execute(f"DELETE FROM votes WHERE round=? AND wallet=? AND crate=? AND {OPEN}", (n, wallet, r["name"], n, self.clock()))
                 self.reg.db.commit()
 
     def _mine(self, wallet):
@@ -288,43 +288,52 @@ class Holders:
         p, tally = self.who(cookie), self._tally()
         mine = self._mine(p["wallet"]) if p else []
         line = lambda crate, votes: {**{k: self._record(crate)[k] for k in ("name", "version", "downloads", "lines")}, "votes": votes, "mine": crate in mine}
-        past = collections.OrderedDict()
-        for n, crate, version, votes in self._rows("SELECT round, crate, version, votes FROM picks WHERE round > ? ORDER BY round DESC, votes DESC, crate",
-                                                   (self.round - 4,)):
-            r = self._record(crate)
-            past.setdefault(n, []).append({"name": crate, "version": version, "votes": votes, "result": r["result"] if r and r["version"] == version else None})
-        return {"round": self.round, "minimum": MINIMUM, "each": VOTES, "top": TOP, "counting": self.counting,
-                "votes": [line(*v) for v in tally[:100]], "past": [{"round": n, "picks": rows} for n, rows in past.items()],
+        now = self.rounds.now()
+        return {**now, "minimum": MINIMUM, "each": VOTES, "top": TOP, "counting": now["status"] in ("counting", "delayed"),
+                "votes": [line(*v) for v in tally[:100]], "past": self.rounds.past(1, 3)["rounds"],
                 "me": p and {"wallet": p["wallet"], "held": p["held"], "mine": mine, "left": max(0, VOTES - len(mine))}}
 
-    # ---- counting a round, when a batch is about to start ----
+    # ---- counting a round, once its deadline has passed ----
+    def _count(self):
+        """(voters, wallets that still hold enough). Raises if a balance can't be read."""
+        voters = [w for (w,) in self._rows("SELECT DISTINCT wallet FROM votes WHERE round=?", (self.round,))]
+        return len(voters), {w for w in voters if self._read(w) >= MINIMUM}
+
+    def _result(self, good):
+        """What the round picks: (picks, what was voted for and isn't picked with the reason, votes that count)."""
+        tally = self._tally(good)
+        picks = [(crate, self._record(crate)["version"], votes) for crate, votes in tally[:TOP]]
+        left = [{"name": crate, "votes": votes, "why": f"below the top {TOP}"} for crate, votes in tally[TOP:]]
+        known = {crate for crate, _ in tally}
+        for crate, votes in self._rows("SELECT crate, COUNT(*) FROM votes WHERE round=? GROUP BY crate ORDER BY COUNT(*) DESC, crate", (self.round,)):
+            if crate not in known:
+                left.append({"name": crate, "why": "its voters hold too little now" if self._waiting(crate) else "it had its answer before the count"})
+        return picks, left, sum(v for _, v in tally)
+
+    def preview(self):
+        """What counting would pick now. Changes nothing and names nobody."""
+        voters, good = self._count()
+        picks, left, votes = self._result(good)
+        return {**self.rounds.now(), "voters": voters, "dropped": voters - len(good), "votes": votes, "picks": [{"crate": c, "version": v, "votes": k} for c, v, k in picks], "left_out": left}
+
     def close(self):
-        """Read every voter's balance again, drop the votes of wallets that hold too little now, and keep the top packages as this round's
-        picks. If a balance can't be read, nothing changes. Returns what was picked."""
-        with self.lock:
-            if self.counting:
-                raise No(409, "already counting")
-            self.counting = True
+        """Count the round if its deadline has passed. If a balance can't be read, the votes stay and the round is counted later. A round
+        without votes closes empty. Returns what was picked."""
+        if not self.rounds.due():
+            raise No(409, "This round isn't over yet.")
+        n = self.round
+        if not self.rounds.take():
+            raise No(409, "already counting")
         try:
-            n, good = self.round, set()
-            voters = [w for (w,) in self._rows("SELECT DISTINCT wallet FROM votes WHERE round=?", (n,))]
-            for w in voters:
-                if self._read(w) >= MINIMUM:
-                    good.add(w)
-            top = [(crate, self._record(crate)["version"], votes) for crate, votes in self._tally(good)[:TOP]]
-            if not top:
-                raise No(409, "no votes to count")
-            with self.reg.lock:
-                self.reg.db.executemany("INSERT INTO picks VALUES (?,?,?,?,?)", [(n, *t, self.clock()) for t in top])
-                self.reg.db.execute("DELETE FROM votes WHERE round=?", (n,))
-                self.reg.db.execute("INSERT OR REPLACE INTO meta VALUES ('holder_round', ?)", (json.dumps(n + 1),))
-                self.reg.db.commit()
-            for crate, _, _ in top:
-                self.picked[crate].append(n)
-            return {"round": n, "voters": len(voters), "dropped": len(voters) - len(good),
-                    "picks": [{"crate": c, "version": v, "votes": k} for c, v, k in top]}
-        finally:
-            self.counting = False
+            voters, good = self._count()
+            with self.lock:
+                picks, left, votes = self._result(good)
+            why = "" if picks else "Nobody voted." if not voters else "No vote counted: every package had its answer, or its voters hold too little now."
+            self.rounds.finish(n, voters, voters - len(good), votes, picks, left, why)
+        except BaseException as e:
+            self.rounds.delay(n, "We couldn't read every voter's balance, so the count waits. All votes are kept." if isinstance(e, No) else "The count was interrupted and will be tried again. All votes are kept.")
+            raise
+        return {"round": n, "voters": voters, "dropped": voters - len(good), "picks": [{"crate": c, "version": v, "votes": k} for c, v, k in picks]}
 
     def rounds_of(self, crate):
-        return list(self.picked.get(crate, ()))
+        return self.rounds.of(crate)

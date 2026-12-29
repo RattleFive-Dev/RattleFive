@@ -8,9 +8,8 @@ looks there for files that it hasn't taken in yet. So GitHub needs no password f
     quixote/results/DAY.jsonl       what Quixote said about Python packages
     hail/results/DAY.jsonl          what Hail said about JavaScript packages
 
-It also counts the holders' votes at 02:00 UTC, before the job starts.
+It also counts the holders' round when its deadline has passed. See rounds.py.
 """
-import calendar
 import hashlib
 import json
 import re
@@ -20,7 +19,6 @@ import urllib.error
 import urllib.request
 
 from .book import plain
-from .holders import No
 
 REPO = "https://raw.githubusercontent.com/RattleFive-Dev/RattleFive/main/"
 INDEX = "evidence/nightly/index.txt"
@@ -29,7 +27,8 @@ LANGUAGE = {"quixote/results": "python", "hail/results": "javascript"}
 MOST_CRATES, MOST_PACKAGES = 1600, 800      # for one night, and for each of Python and JavaScript
 LIMIT = 20_000_000
 LOOK_EVERY = 15 * 60
-COUNT_AT = 2                                # the hour, UTC. The job on GitHub starts after 03:00
+STARTS_AT = 3 * 3600 + 23 * 60               # when the job on GitHub starts, in seconds after midnight UTC. See .github/workflows/nightly.yml
+LATE = 30 * 3600
 NO_ANSWER = ("needs more", "no answer")
 TURNED_DOWN = ("refused", "unsupported", "open_goals", "axioms")
 SCHEMA = "CREATE TABLE IF NOT EXISTS no_answer (crate TEXT, version TEXT, at REAL, PRIMARY KEY (crate, version));"
@@ -71,6 +70,7 @@ class Nightly(threading.Thread):
         super().__init__(daemon=True)
         self.reg, self.book, self.store, self.holders, self.worker, self.commit = registry, book, store, holders, worker, commit
         self.read, self.clock, self.sleep, self.lock, self.kept = read, clock, sleep, threading.Lock(), (None, None)
+        self.looked_at, self.trouble = None, ""
         with registry.lock:
             registry.db.executescript(SCHEMA)
             holders.tried.update(registry.db.execute("SELECT crate, version FROM no_answer").fetchall())
@@ -83,10 +83,26 @@ class Nightly(threading.Thread):
                 with self.book.lock:
                     rows = [r for r in self.book.records.values() if r["source"] == "crates" and r["result"] == "waiting"]
                 rows = [r for r in rows if not self.holders.was_tried(r)]
-                rows.sort(key=lambda r: (not self.holders.rounds_of(r["name"]), -(r["downloads"] or 0), r["name"]))
-                self.kept = self.clock(), {"rattle": self.commit, "waiting": len(rows), "rust": [[r["name"], r["version"]] for r in rows[:MOST_CRATES]],
+                rows.sort(key=lambda r: (-(r["downloads"] or 0), r["name"]))
+                picks = self.holders.rounds.queue()          # at the version that was voted on, even if there's a newer one
+                every = list(dict.fromkeys([*picks, *((r["name"], r["version"]) for r in rows)]))
+                self.kept = self.clock(), {"rattle": self.commit, "waiting": len(rows), "picked": len(picks), "rust": [list(x) for x in every[:MOST_CRATES]],
                                            **{lang: self.store.to_prove(lang, MOST_PACKAGES) for lang in ("python", "javascript")}}
             return self.kept[1]
+
+    def status(self):
+        """The answer to /api/status: when each step last did something, so that a step which stopped can be told from one with nothing to do."""
+        last = lambda sql, *a: self.reg.db.execute(sql, a).fetchone()[0]
+        with self.reg.lock:
+            scanned, checked = last("SELECT MAX(scanned_at) FROM repos"), last("SELECT MAX(checked_at) FROM proofs WHERE status != 'error'")
+            read = last("SELECT MAX(at) FROM packages")
+        now, took, files = self.clock(), self.reg.get_meta("nightly_took"), self.reg.get_meta("nightly_done") or []
+        work = self.work()
+        late = took and now - took > LATE and (work["waiting"] or work["picked"])
+        day = now - now % 86400
+        return {"now": now, "last_scan": scanned, "last_package_read": read, "last_rattle_answer": checked, "last_results_taken_in": took, "last_results_file": files[-1] if files else None, "last_looked_for_results": self.looked_at,
+                "waiting_for_rattle": work["waiting"], "picks_waiting": work["picked"], "next_run": min(t for t in (day + STARTS_AT, day + 86400 + STARTS_AT) if t > now), "round": self.holders.rounds.now(),
+                "delay": self.trouble or ("No results have come in for more than a day, though there is work waiting." if late else "")}
 
     # ---- what came back ----
     def look(self):
@@ -111,15 +127,23 @@ class Nightly(threading.Thread):
                 self.store.take(LANGUAGE[folder], rows, day)
                 self.worker.log(f"nightly {len(rows)} {'Python' if folder[0] == 'q' else 'JavaScript'} packages tried, {sum(r['proved'] is True for r in rows)} proved", "ok", "nightly")
             else:
-                self.crates(rows)
+                self.crates(rows, path)
             done.append(path)
             self.reg.set_meta("nightly_done", done)
+            self.reg.set_meta("nightly_took", self.clock())
 
-    def crates(self, rows):
+    def crates(self, rows, path=""):
         for row in rows:
+            self.holders.rounds.answer(row, path)
             ids = self.book.known("crate", row["crate"])
             r = self.book.records[ids[0]] if ids else None
-            if not r or r["version"] != row["version"] or r["result"] != "waiting":      # it has its answer, or the site shows another release
+            if r and r["version"] != row["version"]:                                     # the site shows another release by now
+                rep = report(row, self.commit)
+                if rep:
+                    self.reg.record_release({**rep, "crate": r["name"]})
+                    self.book.release({**rep, "crate": r["name"], "at": self.clock()})
+                continue
+            if not r or r["result"] != "waiting":                                        # it has its answer
                 continue
             if row["group"] in NO_ANSWER:
                 with self.reg.lock:
@@ -137,18 +161,10 @@ class Nightly(threading.Thread):
 
     # ---- votes ----
     def count(self):
-        """Count the holders' votes once a day. If a balance can't be read, nothing changes and it's tried again."""
-        now = time.gmtime(self.clock())
-        today = calendar.timegm((now.tm_year, now.tm_mon, now.tm_mday, 0, 0, 0))
-        if now.tm_hour != COUNT_AT or self.reg.get_meta("votes_counted") == today:
-            return
-        try:
+        """Count the holders' round once its deadline has passed. If a balance can't be read, the votes stay and it's tried again."""
+        if self.holders.rounds.due():
             got = self.holders.close()
-            self.worker.log(f"holders round {got['round']} counted: {len(got['picks'])} packages go first tonight", "ok", "holders")
-        except No as e:
-            if str(e) != "no votes to count":         # a balance couldn't be read
-                raise
-        self.reg.set_meta("votes_counted", today)
+            self.worker.log(f"holders round {got['round']} counted: " + (f"{len(got['picks'])} packages go first tonight" if got["picks"] else "nobody voted"), "ok", "holders")
 
     def run(self):
         looked = -LOOK_EVERY
@@ -159,7 +175,11 @@ class Nightly(threading.Thread):
                         if do == self.look:
                             looked = time.monotonic()
                         do()
+                        if do == self.look:
+                            self.looked_at, self.trouble = self.clock(), ""
                     except Exception as e:
+                        if do == self.look:
+                            self.trouble = "The last results couldn't be taken in. It's tried again every 15 minutes."
                         self.worker.log(f"error   nightly: {type(e).__name__}: {str(e)[:120]}", "high", "error")
                         self.sleep(300)
             self.sleep(60)

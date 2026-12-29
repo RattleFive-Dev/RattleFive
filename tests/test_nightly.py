@@ -36,6 +36,7 @@ class Base(unittest.TestCase):
         self.book = Book(self.reg)
         self.store = Store(self.reg, Proved(tempfile.mkdtemp()))
         self.holders = Holders(self.reg, self.book, balance=lambda w: self.held(w), clock=lambda: self.now)
+        self.holders.rounds.fingerprint = lambda c, v: None
         worker = mock.Mock()
         worker.log = lambda text, *a: self.told.append(text)
         self.night = nightly.Nightly(self.reg, self.book, self.store, self.holders, worker, "c" * 40, read=self.read, clock=lambda: self.now, sleep=lambda s: None)
@@ -110,28 +111,23 @@ class SiteTests(Base):
     def vote(self, wallet, crate):
         self.reg.db.execute("INSERT INTO votes VALUES (?,?,?,?)", (self.holders.round, wallet, crate, self.now))
 
-    def test_votes_are_counted_once_a_day_at_two(self):
-        self.vote("w1", "delta")
-        self.now = NIGHT + 3600
-        self.night.count()
-        self.assertEqual(self.holders.round, 1)
-        self.now = NIGHT + 2 * 3600 + 60
-        self.night.count()
-        self.assertEqual(self.holders.round, 2)
-        self.assertEqual(self.night.work()["rust"][0][0], "delta")          # what holders picked goes first
-        self.vote("w1", "gamma")
-        self.night.count()
-        self.assertEqual(self.holders.round, 2)
-        self.now += 86400
-        self.night.count()
-        self.assertEqual(self.holders.round, 3)
+    def over(self):
+        self.now = self.holders.rounds.now()["closes_at"]
 
-    def test_a_day_without_votes_and_a_balance_that_cannot_be_read(self):
-        self.now = NIGHT + 2 * 3600
+    def test_a_round_is_counted_once_after_its_deadline(self):
+        self.vote("w1", "delta")
         self.night.count()
         self.assertEqual(self.holders.round, 1)
-        self.now += 86400
+        self.over()
+        self.night.count()
+        self.night.count()
+        self.assertEqual(self.holders.round, 2)
+        self.assertEqual(self.night.work()["rust"][0], ["delta", "1.0.0"])          # what holders picked goes first
+        self.assertEqual(self.night.status()["picks_waiting"], 1)
+
+    def test_a_balance_that_cannot_be_read(self):
         self.vote("w1", "beta")
+        self.over()
         self.held = mock.Mock(side_effect=OSError("down"))
         with self.assertRaises(No):
             self.night.count()
@@ -139,6 +135,34 @@ class SiteTests(Base):
         self.held = lambda w: 20_000
         self.night.count()
         self.assertEqual(self.holders.round, 2)
+
+    def test_a_pick_keeps_its_version_and_its_answer(self):
+        self.vote("w1", "delta")
+        self.over()
+        self.night.count()
+        self.reg.save(row("a/delta", crate="delta", version="2.0.0", downloads=5))         # a newer release comes out before the night
+        self.book.update("a/delta")
+        self.now += 100
+        self.assertEqual(self.night.work()["rust"][0], ["delta", "1.0.0"])
+        bad = {**self.crate("delta", "no answer", "error"), "version": "1.0.0"}
+        self.put("evidence/nightly/2026-12-30.jsonl", [bad])
+        self.night.look()
+        self.assertEqual(self.holders.rounds.one(1)["picks"][0]["state"], "queued")        # no answer isn't an answer
+        self.put("evidence/nightly/2026-12-31.jsonl", [{**bad, "group": "verified", "compiler": "passed", "sha256": "a" * 64}])
+        self.night.look()
+        p = self.holders.rounds.one(1)["picks"][0]
+        self.assertEqual((p["version"], p["state"], [r["answer"] for r in p["runs"]]), ("1.0.0", "verified", ["no answer", "verified"]))
+        self.assertEqual(self.result("delta"), "waiting")                                  # 2.0.0 gets nothing from it
+        self.assertEqual(self.book.other_releases("delta")[0]["result"], "verified")
+        self.reg.set_meta("nightly_done", [])                                              # the same files again change nothing
+        self.night.look()
+        self.assertEqual(len(self.holders.rounds.one(1)["picks"][0]["runs"]), 2)
+
+    def test_status_tells_late_from_idle(self):
+        self.assertEqual(self.night.status()["delay"], "")
+        self.reg.set_meta("nightly_took", self.now - 31 * 3600)
+        self.assertIn("more than a day", self.night.status()["delay"])
+        self.assertGreater(self.night.status()["next_run"], self.now)
 
 
 class JobTests(unittest.TestCase):

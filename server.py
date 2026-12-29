@@ -724,6 +724,14 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None):
                 return self._send(200 if found else 404, found or {"error": "no repair for that crate"})
             if path == "/api/holder/votes":
                 return self._send(200, holders.show(self.cookie()))
+            if path == "/api/holder/rounds":
+                args = urllib.parse.parse_qs(query[:200])
+                if args.get("round"):
+                    found = holders.rounds.one(int(args["round"][0])) if re.fullmatch(r"\d{1,6}", args["round"][0]) else None
+                    return self._send(200 if found else 404, found or {"error": "That round hasn't been counted."})
+                return self._send(200, holders.rounds.past(int(args["page"][0]) if re.fullmatch(r"\d{1,6}", args.get("page", ["1"])[0]) and args.get("page") else 1))
+            if path == "/api/status" and nightly:
+                return self._send(200, nightly.status())
             if path == "/api/holder/find":
                 return self._send(200, holders.find(urllib.parse.parse_qs(query[:1000]).get("q", [""])[0].strip()[:200]))
             if path == "/api/nightly" and nightly:
