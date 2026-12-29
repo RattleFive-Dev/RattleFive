@@ -70,6 +70,13 @@ class RoundTests(unittest.TestCase):
         self.h.close()
         self.assertEqual(other.now()["closes_at"], first["closes_at"] + 7 * 86400)
 
+    def test_counting_daily_as_before_needs_no_notice(self):
+        for rule, longest in (("daily 02:00 UTC", 0), ("daily 03:00 UTC", NOTICE)):
+            reg = Registry(":memory:")
+            self.addCleanup(reg.db.close)
+            closes = Rounds(reg, Schedule(rule), lambda: self.now).now()["closes_at"]
+            self.assertTrue(self.now + longest < closes <= self.now + longest + 86400, rule)
+
     def test_paused_and_started_again(self):
         reg = Registry(":memory:")
         self.addCleanup(reg.db.close)

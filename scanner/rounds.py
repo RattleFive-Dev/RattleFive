@@ -24,7 +24,8 @@ except ImportError:                                     # pragma: no cover
     ZoneInfo = None
 
 SCHEDULE = "weekly fri 17:00 America/Los_Angeles"       # RATTLE5_ROUNDS replaces it, for example "daily 02:00 UTC" or "paused"
-NOTICE = 72 * 3600                  # the first deadline after a new installation is at least this far away
+NOTICE = 72 * 3600                  # the first deadline after a new installation is at least this far away, except when votes are counted at BEFORE, as they always were
+BEFORE = "daily 02:00 utc"
 LEASE = 900                         # a count that was cut off can be taken over after this many seconds
 RETRIES = 3                         # nights that a pick without an answer is tried again
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -92,15 +93,15 @@ class Rounds:
                 registry.db.execute(f"INSERT OR REPLACE INTO picks ({names}) SELECT {names} FROM picks_kept")
                 registry.db.execute("DROP TABLE picks_kept")
             registry.db.commit()
-        n = registry.get_meta("holder_round") or 1
+        n, notice = registry.get_meta("holder_round") or 1, 0 if self.schedule.text.lower() == BEFORE else NOTICE
         with registry.lock:                     # rounds from before this table: only what is known about them
             for (old, at) in registry.db.execute("SELECT round, MAX(at) FROM picks WHERE round < ? AND round NOT IN (SELECT id FROM rounds) GROUP BY round", (n,)).fetchall():
                 registry.db.execute("INSERT INTO rounds (id, zone, rules, status, counted_at, reason) VALUES (?, 'UTC', '', 'closed', ?, 'Its times and totals were not recorded.')", (old, at))
             registry.db.execute("UPDATE rounds SET status='closed', counted_at=(SELECT MAX(at) FROM picks WHERE round=rounds.id), reason='The program before this one counted it. Its totals were not recorded.' WHERE id<? AND status!='closed'", (n,))
             if not registry.db.execute("SELECT 1 FROM rounds WHERE id=?", (n,)).fetchone():
-                self._open(n, None, self.schedule.after(self.clock() + NOTICE))
+                self._open(n, None, self.schedule.after(self.clock() + notice))
             if not self.schedule.paused:        # a round from when rounds were paused gets its deadline now, with notice. One that has a deadline keeps it
-                registry.db.execute("UPDATE rounds SET closes_at=?, zone=?, rules=? WHERE id=? AND closes_at IS NULL AND status='open'", (self.schedule.after(self.clock() + NOTICE), self.schedule.zone, self.schedule.text, n))
+                registry.db.execute("UPDATE rounds SET closes_at=?, zone=?, rules=? WHERE id=? AND closes_at IS NULL AND status='open'", (self.schedule.after(self.clock() + notice), self.schedule.zone, self.schedule.text, n))
             registry.db.commit()
 
     def _rows(self, sql, args=()):
