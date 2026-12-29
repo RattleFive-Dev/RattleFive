@@ -190,5 +190,34 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(self.h.rounds.queue(), [])
 
 
+class Back(unittest.TestCase):
+    def test_to_the_program_before_and_forward_again(self):
+        import sqlite3
+        from scanner import rounds
+        with tempfile.TemporaryDirectory() as t:
+            reg = Registry(f"{t}/a.db")
+            Rounds(reg)
+            reg.db.executescript("CREATE TABLE IF NOT EXISTS votes (round INTEGER, wallet TEXT, crate TEXT, at REAL, PRIMARY KEY (round, wallet, crate));")
+            add = "INSERT INTO picks (round, crate, version, votes, at, place, sha256, state) VALUES (1, ?, '1.0.0', 2, 5, 1, 'ff', 'verified')"
+            reg.db.executemany(add, [("alpha",), ("python:beta",)])
+            reg.db.execute("INSERT INTO votes VALUES (1, 'w', 'python:beta', 1)")
+            reg.db.commit()
+            db = sqlite3.connect(f"{t}/a.db", isolation_level=None)
+            with self.assertRaises(ValueError):                            # the old program would count that vote as one for a Rust package
+                rounds.back(db)
+            db.execute("DELETE FROM votes")
+            rounds.back(db)
+            with self.assertRaises(ValueError):
+                rounds.back(db)
+            db.execute("INSERT INTO picks VALUES (?,?,?,?,?)", (2, "gamma", "1.0.0", 1, 9))         # as the old program does it
+            self.assertEqual(db.execute("SELECT crate FROM picks ORDER BY crate").fetchall(), [("alpha",), ("gamma",)])
+            db.close()
+            reg.set_meta("holder_round", 3)
+            Rounds(reg)
+            self.assertEqual(reg.db.execute("SELECT id, status FROM rounds ORDER BY id").fetchall(), [(1, "closed"), (2, "closed"), (3, "open")])
+            self.assertEqual(reg.db.execute("SELECT crate, sha256, state FROM picks ORDER BY crate").fetchall(), [("alpha", "ff", "verified"), ("gamma", None, "queued"), ("python:beta", "ff", "verified")])
+            reg.db.close()
+
+
 if __name__ == "__main__":
     unittest.main()

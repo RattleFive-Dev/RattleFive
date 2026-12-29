@@ -8,6 +8,7 @@ next round are one transaction. Then the votes are deleted, and with them the wa
     python -m scanner.rounds dry-run --db PATH      what counting now would pick, without names of voters. Changes nothing
     python -m scanner.rounds count   --db PATH      count the round if its deadline has passed. The site does this by itself
     python -m scanner.rounds waiting --db PATH      picks that have no answer yet
+    python -m scanner.rounds back    --db PATH      make the tables fit the program from before 29 December 2026. Stop the site first
 """
 import collections
 import datetime
@@ -37,6 +38,7 @@ CREATE TABLE IF NOT EXISTS pick_runs (round INTEGER, crate TEXT, file TEXT, answ
 """
 ROUND_COLUMNS = {"ballots": "TEXT NOT NULL DEFAULT ''"}         # what could be voted on besides Rust packages, as in RATTLE5_BALLOTS
 COLUMNS = {"place": "INTEGER", "sha256": "TEXT", "state": "TEXT NOT NULL DEFAULT 'queued'", "answered_at": "REAL"}
+PICK = ("round", "crate", "version", "votes", "at", *COLUMNS)
 
 
 class Schedule:
@@ -85,11 +87,16 @@ class Rounds:
                 for name, kind in columns.items():
                     if name not in have:
                         registry.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+            if registry.db.execute("SELECT 1 FROM sqlite_master WHERE name='picks_kept'").fetchone():      # we went back to the program before this one, and now forward again
+                names = ", ".join(PICK)
+                registry.db.execute(f"INSERT OR REPLACE INTO picks ({names}) SELECT {names} FROM picks_kept")
+                registry.db.execute("DROP TABLE picks_kept")
             registry.db.commit()
         n = registry.get_meta("holder_round") or 1
         with registry.lock:                     # rounds from before this table: only what is known about them
             for (old, at) in registry.db.execute("SELECT round, MAX(at) FROM picks WHERE round < ? AND round NOT IN (SELECT id FROM rounds) GROUP BY round", (n,)).fetchall():
                 registry.db.execute("INSERT INTO rounds (id, zone, rules, status, counted_at, reason) VALUES (?, 'UTC', '', 'closed', ?, 'Its times and totals were not recorded.')", (old, at))
+            registry.db.execute("UPDATE rounds SET status='closed', counted_at=(SELECT MAX(at) FROM picks WHERE round=rounds.id), reason='The program before this one counted it. Its totals were not recorded.' WHERE id<? AND status!='closed'", (n,))
             if not registry.db.execute("SELECT 1 FROM rounds WHERE id=?", (n,)).fetchone():
                 self._open(n, None, self.schedule.after(self.clock() + NOTICE))
             if not self.schedule.paused:        # a round from when rounds were paused gets its deadline now, with notice. One that has a deadline keeps it
@@ -205,6 +212,24 @@ class Rounds:
         return {"round": n, **r, "left_out": json.loads(r["left_out"]), "picks": picks, "answered": sum(p["state"] not in ("queued", "chosen") for p in picks)}
 
 
+def back(db):
+    """Going back to the program before rounds had deadlines: it can only count into a picks table without our columns. What they hold is kept beside it,
+    and comes back when this program starts again. That program knows no other ballots, so it refuses while there are votes on them."""
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        if db.execute("SELECT 1 FROM votes WHERE crate LIKE '%:%'").fetchone():
+            raise ValueError("there are votes on other ballots, which the old program would count as Rust packages. Set RATTLE5_ROUNDS=paused instead")
+        if {r[1] for r in db.execute("PRAGMA table_info(picks)")} != set(PICK):
+            raise ValueError("the tables fit the old program already")
+        db.execute("ALTER TABLE picks RENAME TO picks_kept")
+        db.execute("CREATE TABLE picks (round INTEGER, crate TEXT, version TEXT, votes INTEGER, at REAL, PRIMARY KEY (round, crate))")
+        db.execute("INSERT INTO picks SELECT round, crate, version, votes, at FROM picks_kept WHERE crate NOT LIKE '%:%'")
+        db.execute("COMMIT")
+    except BaseException:
+        db.execute("ROLLBACK")
+        raise
+
+
 def main(args=None):
     import argparse
     import os
@@ -212,11 +237,21 @@ def main(args=None):
     from .holders import Holders, No
     from .registry import Registry
     ap = argparse.ArgumentParser(description="Rounds of the holders' vote")
-    ap.add_argument("what", choices=("status", "dry-run", "count", "waiting"))
+    ap.add_argument("what", choices=("status", "dry-run", "count", "waiting", "back"))
     ap.add_argument("--db", required=True)
     a = ap.parse_args(args)
     if not os.path.isfile(a.db):
         ap.error("there is no such file")
+    if a.what == "back":
+        import sqlite3
+        db = sqlite3.connect(a.db, isolation_level=None)
+        try:
+            back(db)
+        except ValueError as e:
+            ap.error(str(e))
+        finally:
+            db.close()
+        return print("The tables fit the old program now.")
     reg = Registry(a.db)
     h = Holders(reg, Book(reg))
     if a.what == "status":
