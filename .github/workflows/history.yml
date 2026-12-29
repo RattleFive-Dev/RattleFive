@@ -32,7 +32,7 @@ jobs:
           gzip -d history.db.gz && rm history.json
       - name: Collect
         env:
-          GITHUB_TOKEN: ${{ vars.PEOPLE == 'yes' && github.token || '' }}      # without it, only release dates are read: no pull requests and no accounts
+          GITHUB_TOKEN: ${{ vars.PEOPLE != 'no' && github.token || '' }}      # set the variable PEOPLE to no to read release dates only: no pull requests and no accounts
           PEOPLE_LEFT_OUT: ${{ secrets.PEOPLE_LEFT_OUT }}
         run: python3 -m history.collect run --db "$RUNNER_TEMP/h/history.db" --site https://rattlefive.com --minutes 50
       - name: Pack

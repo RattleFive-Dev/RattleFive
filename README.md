@@ -35,8 +35,9 @@ What the files in this repo add up to. [Why the numbers we've published differ](
 
 <!-- /counts -->
 
-**Being switched on one at a time, from 29 December 2026:** going back in time, people, walks, watching packages, receipts, the private check of a lock file,
-the extra ballots and the research pages. Until a part is on, its page isn't on the site yet. No pull requests have been collected for the site yet either.
+**Being switched on one at a time, from 29 December 2026:** walks, watching packages, receipts, the private check of a lock file,
+the extra ballots and the research pages. Until a part is on, its page isn't on the site yet. Going back in time and the People view show up on the map when their first
+collection is in. It starts on 30 December.
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.
