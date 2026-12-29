@@ -80,7 +80,7 @@ function makeHolders(kit) {
     const old = document.getElementById("vote-q"), book = document.getElementById("book"), down = book.scrollTop, page = scrollY;     // drawn again after a vote
     const had = old && { q: old.value, on: document.activeElement === old, found: [...old.nextSibling.childNodes] };
     const parts = [el("h2", null, "Holders choose what gets checked next"),
-      el("p", "says", `Rattle's compiler checks packages in batches. Each round, a wallet with ${num(data.minimum)} RFIVE gets ${data.each} votes, and the top ${data.top} packages go into the next batch.`), wallet()];
+      el("p", "says", `Rattle's compiler checks packages every night. A wallet with ${num(data.minimum)} RFIVE gets ${data.each} votes a round. We count at 02:00 UTC, and the top ${data.top} packages go first that night.`), wallet()];
     if (problem) { const p = el("p", "problem", problem); p.setAttribute("role", "alert"); parts.push(p); }
     parts.push(el("h3", null, `Round ${data.round}`));
     parts.push(data.counting ? el("p", "says", "This round is being counted. The next one opens in a few minutes.") : data.votes.length ? table(data.votes, (r) => button(r.name, draw)) : el("p", "says", "No votes yet."));

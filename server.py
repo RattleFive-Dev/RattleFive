@@ -31,6 +31,7 @@ from scanner.atlas import Atlas
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
 from scanner.holders import STAY, Holders, No
+from scanner.nightly import Nightly
 from scanner.registry import PROOF_STATUSES, Registry
 from scanner.rules import redact
 
@@ -53,7 +54,8 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp"}
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
+          "/icon.svg": "image/svg+xml", "/card.jpg": "image/jpeg", "/robots.txt": "text/plain; charset=utf-8"}
 
 
 class Hub:
@@ -470,7 +472,7 @@ PROJECT_PACKAGES, PROJECT_BYTES = 4000, 300_000      # the most that one Cargo.l
 LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages ask for them
 
 
-def make_handler(hub, registry, worker, holders=None, store=None):
+def make_handler(hub, registry, worker, holders=None, store=None, nightly=None):
     book = worker.book
     store = store or Store(registry)
     agents, atlas = Agents(book, store, worker), Atlas(book, store)
@@ -687,7 +689,7 @@ def make_handler(hub, registry, worker, holders=None, store=None):
             return True
 
         def close_round(self):
-            """Count the round. Only for us, when the next batch is about to start."""
+            """Count the round now. Only for us: scanner/nightly.py does it every night."""
             if self.intake():
                 self._send(200, holders.close())
 
@@ -724,6 +726,8 @@ def make_handler(hub, registry, worker, holders=None, store=None):
                 return self._send(200, holders.show(self.cookie()))
             if path == "/api/holder/find":
                 return self._send(200, holders.find(urllib.parse.parse_qs(query[:1000]).get("q", [""])[0].strip()[:200]))
+            if path == "/api/nightly" and nightly:
+                return self._send(200, nightly.work())
             if path == "/api/rattle/work":
                 return self._send(200, {"items": registry.work()})
             if path == "/events":
@@ -818,8 +822,12 @@ def main():
     store = Store(registry)
     Reacher(store, worker.asked, worker.log, walk=not args.no_packages).start()
     holders = Holders(registry, worker.book, "rattlefive.com" if args.public else f"127.0.0.1:{args.port}")
+    nightly = None
+    if args.public:                                      # only the public site shares its list with the job on GitHub and takes in what comes back
+        nightly = Nightly(registry, worker.book, store, holders, worker, COMPILER["commit"])
+        nightly.start()
     ThreadingHTTPServer.request_queue_size = 128         # the usual 5 is fewer than one page asks for at once, and the rest could be refused
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders, store))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders, store, nightly))
     server.daemon_threads = True
     print(f"terminal at http://127.0.0.1:{args.port}", flush=True)
     try:

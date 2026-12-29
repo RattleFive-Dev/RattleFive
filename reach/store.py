@@ -12,6 +12,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS packages (
     lang TEXT NOT NULL, key TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL, result TEXT NOT NULL, gained TEXT NOT NULL DEFAULT '',
     downloads INTEGER, rules INTEGER NOT NULL, at REAL NOT NULL, data TEXT NOT NULL, PRIMARY KEY (lang, key));
+CREATE TABLE IF NOT EXISTS tries (lang TEXT NOT NULL, key TEXT NOT NULL, version TEXT NOT NULL, proved INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY (lang, key, version));   -- what the nightly runs of Quixote and Hail said
 CREATE INDEX IF NOT EXISTS packages_find ON packages (lang, key, result, gained, downloads, at);
 """
 
@@ -23,6 +24,8 @@ class Store:
         with registry.lock:
             registry.db.executescript(SCHEMA)
             registry.db.commit()
+            for lang, name, version, good, day in registry.db.execute("SELECT lang, key, version, proved, day FROM tries ORDER BY day").fetchall():
+                self.proved.take(lang, {"name": name, "version": version, **dict.fromkeys(("proved", "prover", "checker"), good == 1)}, day)
 
     def _rows(self, sql, args=()):
         with self.reg.lock:
@@ -35,6 +38,23 @@ class Store:
             self.reg.db.execute("INSERT INTO packages VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (lang, key) DO UPDATE SET name=excluded.name, version=excluded.version, result=excluded.result, "
                                 "gained=excluded.gained, downloads=COALESCE(excluded.downloads, downloads), rules=excluded.rules, at=excluded.at, data=excluded.data", row)
             self.reg.db.commit()
+
+    def take(self, lang, rows, day):
+        """What one night's run of Quixote or Hail said. A row counts as proved only if both of its programs agreed."""
+        good = lambda r: r["proved"] is True and r["prover"] is True and r["checker"] is True
+        with self.reg.lock:
+            self.reg.db.executemany("INSERT OR REPLACE INTO tries VALUES (?,?,?,?,?)", [(lang, sources.key(lang, r["name"]), r["version"], good(r), day) for r in rows])
+            self.reg.db.commit()
+        for r in rows:
+            self.proved.take(lang, r, day)
+
+    def to_prove(self, lang, most):
+        """[[name, version], ...] that Quixote or Hail hasn't tried: first new releases of packages that were proved before, then the ones that we
+        found nothing in, then the rest, most used first."""
+        before = {k for k, _ in self.proved.releases(lang)}
+        rows = [r for r in self._rows("SELECT key, name, version, result, downloads FROM packages WHERE lang=? AND result != 'flagged'", (lang,)) if (lang, r[0], r[2]) not in self.proved.tried]
+        rows.sort(key=lambda r: (r[0] not in before, r[3] not in ("closed", "leans"), -(r[4] or 0), r[0]))
+        return [[r[1], r[2]] for r in rows[:most]]
 
     def has(self, lang, name):
         """(version, rules) of what we have, or None."""

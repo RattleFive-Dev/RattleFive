@@ -107,7 +107,7 @@
     verified: () => "Rattle's compiler proved that this version has no undefined behaviour, whatever the input. It can still panic or give a wrong answer.",
     passed: () => "Rattle's compiler passed it, but we don't call it verified.",
     turned_down: () => "This version uses something that Rattle's compiler doesn't accept yet. That doesn't mean the crate has a bug.",
-    waiting: () => "The scan didn't flag it, and it could go through Rattle. We run those checks in batches on GitHub's machines, so it can take a while.",
+    waiting: () => "The scan didn't flag it, and it could go through Rattle. Those checks run every night on GitHub's machines.",
     held: () => "The scan didn't flag it, but it can't go through Rattle yet.",
     flagged: (r) => r.severity === "critical" ? "The scan found something that matches a known-malicious pattern. A person should look at it." : "The scan found something risky that a person should look at. It isn't proof of malware.",
   };

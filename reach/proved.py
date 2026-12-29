@@ -15,14 +15,20 @@ BY = {"python": ("Quixote", "quixote"), "javascript": ("Hail", "hail")}
 class Proved:
     def __init__(self, folder=HERE):
         self.found = {}                      # (language, key, version): the day it was proved
+        self.tried = set()                   # the same for every release that was tried, proved or not
         for lang, (_, name) in BY.items():
-            for file in sorted((pathlib.Path(folder) / name / "results").glob("*.jsonl")):
+            for file in sorted((pathlib.Path(folder) / name / "results").glob("*.jsonl"), key=lambda f: f.stem):
                 for line in file.read_text(encoding="utf-8").splitlines():
-                    r = json.loads(line)
-                    at = (lang, sources.key(lang, r["name"]), r["version"])
-                    self.found.pop(at, None)          # a later file has the last word
-                    if r["proved"] is True and r["prover"] is True and r["checker"] is True:
-                        self.found[at] = file.stem
+                    self.take(lang, json.loads(line), file.stem[:10])
+
+    def take(self, lang, r, day):
+        """One row of the results. A later one has the last word."""
+        at = (lang, sources.key(lang, r["name"]), r["version"])
+        self.tried.add(at)
+        if r["proved"] is True and r["prover"] is True and r["checker"] is True:
+            self.found[at] = day
+        else:
+            self.found.pop(at, None)
 
     def get(self, lang, name, version):
         """{"by": "Hail", "on": "2026-12-24"}, or None."""
@@ -31,4 +37,4 @@ class Proved:
 
     def releases(self, lang):
         """[(key, version), ...] for one language."""
-        return [(k, v) for l, k, v in self.found if l == lang]
+        return [(k, v) for l, k, v in list(self.found) if l == lang]

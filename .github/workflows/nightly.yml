@@ -1,0 +1,171 @@
+# Every night: asks the site what is waiting, has Rattle's compiler check the crates and Quixote and Hail try the Python and JavaScript
+# packages, and puts the results in this repo. The site takes them from here. No code from a crate or package is run.
+name: Nightly
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [nightly/**, .github/workflows/nightly.yml]
+permissions:
+  contents: read
+concurrency:
+  group: nightly
+jobs:
+  plan:
+    if: github.repository == 'RattleFive-Dev/RattleFive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      machines: ${{ steps.plan.outputs.machines }}
+      count: ${{ steps.plan.outputs.count }}
+      day: ${{ steps.plan.outputs.day }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          machines="$(python3 -m nightly.plan plan | tail -1)"
+          echo "machines=$machines" >> "$GITHUB_OUTPUT"
+          echo "count=$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$machines")" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: plan
+          path: plan
+          retention-days: 14
+  crates:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.machines) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Get the compiler
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/compiler
+          for i in 1 2 3 4 5; do gh release download rattle-3237c1496 -R "$GITHUB_REPOSITORY" -p 'rattle-*.tar.gz' -O /tmp/compiler.tar.gz --clobber && break; sleep 20; done
+          tar -xzf /tmp/compiler.tar.gz -C /tmp/compiler --strip-components=1
+      - name: Bazelisk and swap
+        run: |
+          curl -fsSL --retry 3 -o /tmp/bazel https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+          echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /tmp/bazel" | sha256sum -c -
+          sudo install /tmp/bazel /usr/local/bin/bazel
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /mnt/r-swap && sudo chmod 600 /mnt/r-swap
+          sudo mkswap /mnt/r-swap > /dev/null && sudo swapon /mnt/r-swap
+          grep -qw avx2 /proc/cpuinfo; free -g; df -h / /mnt
+      - name: Check
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ needs.plan.outputs.count }}
+        run: python3 compiler/batch.py /tmp/compiler/rattle "$RUNNER_TEMP/plan/crates.jsonl" "$SHARD" "$SHARDS" "$RUNNER_TEMP/work"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: crates-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/work/results.jsonl
+            ${{ runner.temp }}/work/logs
+          if-no-files-found: warn
+          retention-days: 90
+  packages:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, javascript]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - name: Try them
+        env:
+          LANGUAGE: ${{ matrix.language }}
+        run: python -m nightly.reach "$LANGUAGE" "$RUNNER_TEMP/plan/$LANGUAGE.jsonl" "$RUNNER_TEMP/$LANGUAGE.jsonl" 75
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: result-${{ matrix.language }}
+          path: ${{ runner.temp }}/${{ matrix.language }}.jsonl
+          retention-days: 90
+  sort:
+    needs: [plan, crates]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: plan
+          path: ${{ runner.temp }}/plan
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: crates-*
+          path: ${{ runner.temp }}/parts
+      - run: python3 -m nightly.collect sort "$RUNNER_TEMP/plan" "$RUNNER_TEMP/parts" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: result-rust
+          path: ${{ runner.temp }}/out/rust.jsonl
+          if-no-files-found: ignore
+          retention-days: 90
+  publish:                     # the only job that may change the repo. It handles nothing but our own result files
+    needs: [plan, packages, sort]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: result-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/out
+      - env:
+          DAY: ${{ needs.plan.outputs.day }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m nightly.collect place "$RUNNER_TEMP/out" "$DAY"
+          git add evidence/nightly quixote/results hail/results
+          git diff --cached --quiet && exit 0
+          git -c user.name="Rattle 5" -c user.email="noreply@rattlefive.com" commit -q -m "Add the results for the night of $DAY"
+          for i in 1 2 3; do
+            git push -q "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:main && exit 0
+            sleep 10; git -c user.name="Rattle 5" -c user.email="noreply@rattlefive.com" pull -q --rebase origin main
+          done
+          exit 1

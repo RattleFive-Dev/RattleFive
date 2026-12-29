@@ -16,9 +16,9 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | 12,763 crate versions run so far: 8,652 verified |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Runs every night. 12,763 crate versions by 23 December 2026: 8,652 verified |
 | Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
-| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. 77 of 984 Python packages and 163 of 995 JavaScript packages proved |
+| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. Runs every night. In the first run, 77 of 984 Python packages and 163 of 995 JavaScript packages proved |
 | Map | Draws every package we've read as a building in a city, with lines between the ones that use each other | Live |
 | AI agents | An MCP server that answers questions about packages in all three languages | Live |
 
@@ -32,7 +32,7 @@ result or size, and sort it. Each one has its own page with a link you can share
 [rattlefive.com/#/crate/adler2](https://rattlefive.com/#/crate/adler2).
 
 Paste a GitHub link or a crate's name into the search box and you get the result if we already have it. If we don't, "Check it"
-scans it and prechecks it, usually within a minute or two. The Rattle check isn't part of that: those run in batches on GitHub's
+scans it and prechecks it, usually within a minute or two. The Rattle check isn't part of that: those run every night on GitHub's
 machines. One visitor can ask for 6 new checks an hour. The program counts them by address, in memory only.
 
 ## Python and JavaScript
@@ -76,6 +76,7 @@ doesn't cover, and every result.
 
 The site marks a package only when the release it shows is the very one that was proved: with "+ proof" in the tables, a note on
 the package's page and a white square on its roof on the map. When a new release comes out, the mark goes until that one is proved too.
+New releases of proved packages are the first ones tried each night.
 
 ## The map
 
@@ -120,7 +121,7 @@ The site doesn't keep the list. Each package was checked on its own, so this doe
 ## Holders choose what gets checked next
 
 [rattlefive.com/#/holders](https://rattlefive.com/#/holders) lets a wallet that holds at least 10,000 RFIVE vote for 3 packages in each
-round. We count a round when we're about to run a batch, and the top 20 go into it. Votes choose what gets checked. They have no
+round. We count a round at 02:00 UTC on any day that has votes, and the top 20 go first in that night's run. Votes choose what gets checked. They have no
 part in the result. You can vote for packages that the scan didn't flag and the precheck rated "likely" or "possible", and that
 Rattle hasn't run yet.
 
@@ -204,6 +205,21 @@ checksum for them ([run](https://github.com/RattleFive-Dev/RattleFive/actions/ru
 seconds. The list is in [`compiler/batch/2026-12-23-waiting.jsonl`](compiler/batch/2026-12-23-waiting.jsonl), and the results are in
 [`evidence/rattle-2026-12-23-waiting.jsonl`](evidence/rattle-2026-12-23-waiting.jsonl).
 
+## Every night
+
+A [job on GitHub](.github/workflows/nightly.yml) starts after 03:00 UTC and asks the site what is waiting. Rattle's compiler checks up to 1,600 crates, with 90
+seconds for each, and Quixote and Hail try up to 800 packages each. The results go into this repo, and the site takes them from here:
+
+| Path | Contents |
+|---|---|
+| `evidence/nightly/` | What Rattle's compiler said about each crate, sorted the same way as the runs above |
+| `quixote/results/`, `hail/results/` | What the two provers said about each Python and JavaScript package |
+| `evidence/nightly/index.txt` | Every nightly file with its SHA-256. The site skips a file that doesn't match |
+
+`"tried": false` means that a package was too large, took too long or couldn't be read. The counts on the site include these runs. The ones in this README don't.
+
+The compiler and its commit stay the same from night to night. A newer Rattle would need a new build and a new look at everything.
+
 ## Safety
 
 - A package's code is never run, in any language. The scan, the precheck, Repair and the Python and JavaScript check only read it, in memory, and never unpack it to disk.
@@ -271,6 +287,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `reach/` | The Python and JavaScript check: `python.py` and `javascript.py` read the code, `worker.py` goes through the packages |
 | `reach/proved.py` | Reads what Quixote and Hail proved, for the marks on the site |
 | `agents.py` | The MCP server for AI agents |
+| `nightly/`, `scanner/nightly.py` | The nightly run: the job on GitHub, and the part of the site that hands out the work and takes in the results |
 | `quixote/`, `hail/` | The provers for Python and JavaScript, each with its own README, tests and results |
 | `web/lock.js`, `web/example.lock` | Reads a project's lock file in the browser, and tokio's `Cargo.lock` as an example |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
