@@ -28,10 +28,10 @@ What the files in this repo add up to. [Why the numbers we've published differ](
 
 | | Until | Versions tried | Versions passed | Packages passed |
 |---|---|---|---|---|
-| Rust crates, each checked by itself | 2026-12-29 | 14,231 | 9,838 | 9,607 |
+| Rust crates, each checked by itself | 2026-12-29 | 15,823 | 11,126 | 10,893 |
 | Rust crates, checked together with the ones they need | 2026-12-23 | 171 | 32 | 16 |
-| Python packages, by Quixote | 2026-12-29 | 1,255 | 114 | 112 |
-| JavaScript packages, by Hail | 2026-12-29 | 1,493 | 250 | 246 |
+| Python packages, by Quixote | 2026-12-29 | 1,568 | 170 | 168 |
+| JavaScript packages, by Hail | 2026-12-29 | 2,076 | 382 | 378 |
 
 <!-- /counts -->
 
