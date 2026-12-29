@@ -18,7 +18,7 @@ import collections, hashlib, json, pathlib, re, sys, time, tomllib
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from rattle_stage import prescan  # noqa: E402
+from rattle_stage import prescan, repair  # noqa: E402
 from rattle_stage.linked import test_lines  # noqa: E402
 from scanner.scan import read_archive  # noqa: E402
 from scanner.sources import CratesIO  # noqa: E402
@@ -95,6 +95,8 @@ def group(result, log, files, tier):
         return ("partial" if missing else "verified"), notes
     if missing or any(SETUP.search(e) for e in result["errors"]):
         return "needs more", notes
+    if any(re.search(rf"`{re.escape(n.replace('-', '_'))}`", e) for n in result.get("tests_lack") or [] for e in result["errors"]):
+        return "needs more", notes  # its tests name a crate that wasn't there
     places = [(e, p, int(n)) for e, p, n in PLACE.findall(log)]
     in_tests = [any(a <= n <= b for a, b in test_lines(sources.get(p, ""))) for _, p, n in places]
     notes["only_tests_refused"] = bool(places) and all(in_tests)
@@ -118,7 +120,8 @@ def download(crate, version):
 
 
 def main(listing, folder, out):
-    known = {(r["crate"], r["version"]): r["sha256"] for r in map(json.loads, open(listing, encoding="utf-8"))}
+    key = lambda r: (r["crate"], r["version"], r.get("tag", ""))          # a crate can be listed twice, with other crates beside it
+    known = {key(r): r["sha256"] for r in map(json.loads, open(listing, encoding="utf-8"))}
     results = []
     for part in sorted(pathlib.Path(folder).iterdir()):
         if (part / "results.jsonl").is_file():
@@ -129,17 +132,23 @@ def main(listing, folder, out):
     def one(item):
         r, part = item
         data = download(r["crate"], r["version"])
-        if not known[(r["crate"], r["version"])] == r["sha256"] == hashlib.sha256(data).hexdigest():
+        if not known[key(r)] == r["sha256"] == hashlib.sha256(data).hexdigest():
             raise ValueError(f"{r['crate']}: hashes differ")
-        log = part / f"logs/{r['crate']}-{r['version']}.log"
+        if r.get("repaired"):
+            data, same = repair.copy(data, r["crate"], r["version"])
+            if same != {k: r[k] for k in same}:
+                raise ValueError(f"{r['crate']}: the repaired copy isn't the one that was checked")
+        log = part / f"logs/{r['crate']}-{r['version']}{r.get('tag', '')}.log"
         text = log.read_text(encoding="utf-8") if log.is_file() else ""
         g, notes = group(r, text, read_archive(data)[0], prescan.prescan(data, r["crate"], r["version"])["library"])
         return {"crate": r["crate"], "version": r["version"], "sha256": r["sha256"], "group": g,
                 "compiler": "passed" if r["status"] == "verified" else r["status"], "error": (r["errors"] or [""])[0][:300],
-                "features": r["features"], **notes, "seconds": r["seconds"]}
+                "features": r["features"], **notes, "seconds": r["seconds"], **({"tag": r["tag"]} if r.get("tag") else {}),
+                **({"needs": [f"{x['crate']} {x['version']}" for x in r["with"]]} if "with" in r else {}), **({"tests_lack": r["tests_lack"]} if r.get("tests_lack") else {}),
+                **({k: r[k] for k in ("repaired", "repaired_sha256", "patch_sha256", "rules")} if r.get("repaired") else {})}
 
     with ThreadPoolExecutor(8) as pool:
-        rows = {(x["crate"], x["version"]): x for x in pool.map(one, results)}
+        rows = {key(x): x for x in pool.map(one, results)}
     with open(out, "w", encoding="utf-8", newline="\n") as f:
         f.writelines(json.dumps(rows[k], ensure_ascii=False) + "\n" for k in known if k in rows)
     print(len(rows), "of", len(known), dict(collections.Counter(x["group"] for x in rows.values())))

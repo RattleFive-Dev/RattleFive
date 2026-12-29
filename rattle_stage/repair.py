@@ -112,6 +112,17 @@ def diff(files, changed):
                    for p in sorted(changed))
 
 
+def copy(archive, crate, version):
+    """(the repaired copy as an archive, what identifies it), or (None, {}) if there is nothing to edit."""
+    files = read_archive(archive)[0]
+    changed, used = repair(files)
+    if not changed:
+        return None, {}
+    data = pack({**files, **{p: t.encode("utf-8") for p, t in changed.items()}}, f"{crate}-{version}")
+    whole = hashlib.sha256("".join(f"{p}\n{hashlib.sha256(b).hexdigest()}\n" for p, b in sorted(read_archive(data)[0].items())).encode()).hexdigest()
+    return data, {"repaired_sha256": whole, "patch_sha256": hashlib.sha256(diff(files, changed).encode("utf-8")).hexdigest(), "rules": sorted(set(used))}
+
+
 def attempt(archive, crate, version):
     before, files = prescan(archive, crate, version), read_archive(archive)[0]
     changed, used = repair(files)
