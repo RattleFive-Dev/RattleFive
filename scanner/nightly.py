@@ -154,7 +154,7 @@ class Nightly(threading.Thread):
         """What the repo's files add up to, for the numbers page. If it can't be read, the page keeps the numbers it has, with their date."""
         try:
             got = counts.valid(self.read("evidence/counts.json").decode("utf-8"))
-        except (OSError, ValueError):
+        except Exception:                           # whatever it was, the results themselves are in
             got = None
         if got:
             self.reg.set_meta("counts", got)

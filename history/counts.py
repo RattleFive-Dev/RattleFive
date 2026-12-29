@@ -20,8 +20,6 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 START, END = "<!-- counts: written by history/counts.py -->", "<!-- /counts -->"
-# The first four crates were run by hand on 22 December 2026, before results were kept in files: Actions run 51084152849
-BY_HAND = [("adler2", "2.0.1", "verified"), ("equivalent", "1.0.3", "verified"), ("rand_core", "0.10.1", "turned down"), ("itoa", "1.0.19", "turned down")]
 KINDS = {"rattle": ("rust", ["evidence/rattle-*.jsonl", "evidence/nightly/*.jsonl"]), "linked": ("rust", ["evidence/linked/*.jsonl"]), "repaired": ("rust", ["evidence/repaired/*.jsonl"]),
          "quixote": ("python", ["quixote/results/*.jsonl"]), "hail": ("javascript", ["hail/results/*.jsonl"])}
 WORDS = {"rattle": "Rust crates, each checked by itself", "linked": "Rust crates, checked together with the ones they need", "repaired": "Our edited copies of Rust crates", "quixote": "Python packages, by Quixote", "hail": "JavaScript packages, by Hail"}
@@ -29,9 +27,6 @@ WORDS = {"rattle": "Rust crates, each checked by itself", "linked": "Rust crates
 
 def rows(kind, root=HERE):
     """(name, version, whether it passed, day) for every attempt. A package that Quixote or Hail couldn't start on isn't one."""
-    if kind == "rattle":
-        for name, version, group in BY_HAND:
-            yield name, version, group == "verified", "2026-12-22"
     for pattern in KINDS[kind][1]:
         for file in sorted(root.glob(pattern)):
             day = re.search(r"\d{4}-\d\d-\d\d", file.name)

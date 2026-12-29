@@ -9,7 +9,7 @@ Three figures have been published for the same work. They count different things
 | 8,370 | The site, from 23 December 2026 until the first nightly run | Crates whose version in the site's table was verified |
 
 **6,750** is 247 of the first 400 crates, 685 of the next 1,000 and 5,816 of the other 8,209, which is 6,748, and the two that passed in
-[the run of four crates](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849) before we kept results in files.
+the first run, of four crates (`rattle-2026-12-22-first.jsonl`).
 
 **8,652** is those 6,750, then 320 versions that well-known projects use, then 1,582 crates that were still waiting.
 
@@ -22,5 +22,6 @@ Numbers from before are left as they were published.
 
 ## What we don't know
 
-- The four crates that were run by hand are only recorded in that run's log and in the README.
+- Results went into files from the second run on. We added the file for the first four crates on 29 December 2026, from the records we had and
+  [that run's log](https://github.com/RattleFive-Dev/RattleFive/actions/runs/51084152849), which agree.
 - Nobody outside this project has repeated these checks yet.
