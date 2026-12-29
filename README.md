@@ -104,6 +104,21 @@ JavaScript. Each building is one package, colored by its result, and the most do
 The links are the ones that packages list themselves, and a link shows only when we've read both ends. Links between Rust crates aren't
 collected yet. The map grows as we read more packages, and it's redrawn every 10 minutes at most.
 
+**Back in time.** Move the slider to see the map at the end of any month. A building appears in the month its package was first published.
+Before the first day we recorded a check, the map says that it doesn't know, and it never fills in a guess. Compare puts two periods side by side.
+
+**People.** The second view shows who had pull requests merged into the repositories behind these packages, and how repositories share people. It uses
+only what GitHub shows to everybody, counts merged pull requests from the periods we've read, and leaves out bots. It's a record of merges and not a
+ranking. Direct commits, reviews and private work aren't in it. If you don't want your account in it, open an issue or ask from that account, and it's
+taken out of the record for good.
+
+**Walks.** Save a list of buildings with your notes and play it back. A walk is kept in your browser, and a shared link carries the whole walk, so we never see it.
+
+## Watch packages
+
+Choose "Watch it" on a package's page, or watch everything in a lock file at once. [Your list](https://rattlefive.com/#/watching) shows when a
+package has a new version or a new answer. The list stays in your browser: the site gives everybody the same file, and your browser does the comparing.
+
 ## For AI agents
 
 Coding agents add packages on their own. This lets yours ask first, with no sign-in:
@@ -131,12 +146,38 @@ verified, turned down or not checked yet, at the exact versions it uses. For Pyt
 and versions of packages from crates.io, PyPI or npm. Packages that the file says are your own, or come from git or a private registry, are counted but not sent.
 The site doesn't keep the list. Each package was checked on its own, so this doesn't prove that a whole project is safe.
 
+To see it in your own tests, copy [`coverage.py`](coverage.py), which is one file. It downloads the public list of everything that has been checked and compares on your machine, so
+the lock file isn't sent anywhere:
+
+```yaml
+- uses: actions/setup-python@v6
+  with: { python-version: "3.13" }
+- run: python coverage.py Cargo.lock --badge proof.svg
+```
+
+Add `--at-least 25` to make it fail below 25%. Few projects get there today.
+
 ## Holders choose what gets checked next
 
 [rattlefive.com/#/holders](https://rattlefive.com/#/holders) lets a wallet that holds at least 10,000 RFIVE vote for 3 packages in each
 round. We count a round at 02:00 UTC on any day that has votes, and the top 20 go first in that night's run. Votes choose what gets checked. They have no
 part in the result. You can vote for packages that the scan didn't flag and the precheck rated "likely" or "possible", and that
 Rattle hasn't run yet.
+
+There can be other ballots beside that one. Each wallet has 3 votes a round for all of them together:
+
+| Ballot | What the winners get |
+|---|---|
+| Checked together | A Rust crate goes through Rattle with the exact versions of the crates it needs beside it |
+| Edited copies | Our edited copy of a crate goes through Rattle. An answer about it is never an answer about the original |
+| Python, JavaScript | Quixote or Hail tries the package first that night |
+| Research | A research or verification project comes first |
+
+A pass on one of these never adds to the number of verified crates. [`evidence/linked/`](evidence/linked) has the first results of crates checked
+together: 171 versions of 70 crates tried, 32 versions of 16 crates passed.
+
+**Research projects.** Holders can propose one, and a person reads it before it's shown. Paying for projects together isn't switched on. The code for it
+shows an address and a goal at most: it never asks a wallet for a transaction and can't move money.
 
 Holders' scans go ahead of other visitors', with 30 new checks an hour. They can also line up the packages of a project that we haven't
 read, in any of the three languages, 30 at a time. A package that holders picked says so on its page. Everything else on the site stays open to everyone.
@@ -233,6 +274,13 @@ seconds for each, and Quixote and Hail try up to 800 packages each. The results 
 
 The compiler and its commit stay the same from night to night. A newer Rattle would need a new build and a new look at everything.
 
+## Repeat and review
+
+- [`evidence/COUNTS.md`](evidence/COUNTS.md) says why our numbers have differed, and [`history/counts.py`](history/counts.py) adds them up from the files here.
+- [`review/`](review) has what an outside reviewer of Quixote and Hail needs. Nobody outside the project has reviewed them yet.
+- [`research/jobs.py`](research/jobs.py) runs small research jobs and keeps a record of each. On 29 December 2026 it repeated 12 published Quixote and Hail
+  proofs, picked at random, and all 12 came out the same. We did that ourselves, so it isn't an outside check.
+
 ## Safety
 
 - A package's code is never run, in any language. The scan, the precheck, Repair and the Python and JavaScript check only read it, in memory, and never unpack it to disk.
@@ -266,6 +314,9 @@ Then open http://127.0.0.1:8787. It starts scanning at once, using crates.io, Py
 
 GitHub allows 60 API requests an hour without a token. Set `GITHUB_TOKEN` to raise that. A read-only token with no
 extra permissions is enough. Without `--public`, Rattle 5 also uses the GitHub CLI's token if you are signed in to it.
+
+Newer parts of the site are off until you name them in `RATTLE5_FEATURES`: `people history receipts research watches walks`, or `all` for those six, and
+`ballots` and `funding`, which `all` leaves out. `RATTLE5_ROUNDS` says when votes are counted, such as `daily 02:00 UTC` or `weekly fri 17:00 America/Los_Angeles`.
 
 Solana's public server allows about 10 balance reads in 10 seconds. Set `RATTLE5_SOLANA_RPC` to the address of another one to use that instead.
 
@@ -301,6 +352,11 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `reach/proved.py` | Reads what Quixote and Hail proved, for the marks on the site |
 | `agents.py` | The MCP server for AI agents |
 | `nightly/`, `scanner/nightly.py` | The nightly run: the job on GitHub, and the part of the site that hands out the work and takes in the results |
+| `scanner/rounds.py`, `ballots.py`, `projects.py` | Rounds of the vote, the ballots in them, and research projects |
+| `history/` | Collects when versions came out and which pull requests were merged, and serves it to the map |
+| `world/` | The 3D engine behind the map, built into `web/world.js` |
+| `research/`, `review/` | Research jobs and reports, and the packet for outside reviewers |
+| `coverage.py` | How much of a lock file has been checked, for your own tests |
 | `quixote/`, `hail/` | The provers for Python and JavaScript, each with its own README, tests and results |
 | `web/lock.js`, `web/example.lock` | Reads a project's lock file in the browser, and tokio's `Cargo.lock` as an example |
 | `rattle_stage/prescan.py` | The precheck's rules, each marked with the Rattle document it comes from |
