@@ -17,14 +17,14 @@ from .db import LANGS, Unknown
 FROM = "https://github.com/RattleFive-Dev/RattleFive/releases/download/history/"
 MOST = 1_500_000_000
 EVERY = 3600
-FEATURES = ("people", "history", "receipts", "research", "benchmark", "sponsorship", "ballots", "watches", "walks")
+FEATURES = ("people", "history", "receipts", "research", "benchmark", "sponsorship", "ballots", "funding", "watches", "walks")
 NEEDS = {"history": ("history", "people", "receipts"), "people": ("people",), "proofs": ("receipts",)}
 
 
 def features(text):
     """Which new parts of the site are on. RATTLE5_FEATURES holds their names, or `all` for the ones that are ready."""
     words = set((text or "").replace(",", " ").split())
-    return [f for f in FEATURES if f in words or "all" in words and f not in ("benchmark", "sponsorship", "ballots")]
+    return [f for f in FEATURES if f in words or "all" in words and f not in ("benchmark", "sponsorship", "ballots", "funding")]
 
 
 class Answers:

@@ -148,7 +148,7 @@
     const copy = el("button", "go", "Copy link"); copy.type = "button";
     copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Copy it from the address bar"; } setTimeout(() => { copy.textContent = "Copy link"; }, 1800); });
     links.append(copy);
-    frame(head, verdict, says, holders.crate(r, name), steps, ...others, m.crate ? evidence.versions("rust", name) : "", facts, links);
+    frame(head, verdict, says, holders.crate(r, name), steps, ...holders.beside(r.beside), ...others, m.crate ? evidence.versions("rust", name) : "", facts, links);
     document.title = `${name} · Rattle 5`;
   }
   async function one(kind, name) {
@@ -158,7 +158,7 @@
     if (r.ok) return crate(r.body);
     if (r.code !== 404) return frame(trouble());
     const go = el("button", "go", "Check it"); go.type = "button"; go.addEventListener("click", () => submit(name));
-    const others = releases(r.body.others);
+    const others = [...holders.beside(r.body.beside), ...releases(r.body.others)];
     frame(el("h2", null, name), ...others, el("p", "says", others.length ? "We haven't scanned its newest version yet." : "We haven't checked this one yet."), go);
   }
 
@@ -297,7 +297,7 @@
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|python|javascript|agents|map|receipt)\b/.test(h), chart = /^#\/map\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|funding|python|javascript|agents|map|receipt)\b/.test(h), chart = /^#\/map\b/.test(h), mine = h.startsWith("#/project"), votes = /^#\/(holders|funding)\b/.test(h), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
     for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes && !lang && !robots && !chart], ["v-map", chart], ["v-python", lang === "python"], ["v-javascript", lang === "javascript"], ["v-agents", robots], ["v-project", mine], ["v-holders", votes]]) {
       $(id).classList.toggle("on", on); if (on) { $(id).setAttribute("aria-current", "page"); const row = $(id).parentNode; if (row.scrollWidth > row.clientWidth) row.scrollLeft = $(id).offsetLeft - row.offsetLeft - 40; } else $(id).removeAttribute("aria-current");
@@ -314,6 +314,7 @@
       packages.list(lang, rest.slice(rest.indexOf("?") < 0 ? rest.length : rest.indexOf("?") + 1)); back = h; return;
     }
     if (mine) return own();
+    if (h.startsWith("#/funding")) { turn++; back = "#/holders"; document.title = "Research · Rattle 5"; return holders.funding(); }
     if (votes) { turn++; back = "#/holders"; document.title = "Holders · Rattle 5"; return holders.show(); }
     if (h.startsWith("#/all")) {
       const p = new URLSearchParams(h.slice(h.indexOf("?") < 0 ? h.length : h.indexOf("?") + 1)); state = { ...START };

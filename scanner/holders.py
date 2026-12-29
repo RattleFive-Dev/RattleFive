@@ -23,6 +23,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from .asked import parse
 from .book import plain
+from .ballots import WORDS, Ballots, join, split
+from .ballots import parse as parse_ballots
+from .projects import paying
 from .rounds import SCHEDULE, Rounds, Schedule
 
 MINT = "7bEb8AZ2rxuBhf73jMXPvAQz39jk4WzLb3HDnizJpump"
@@ -113,7 +116,7 @@ class Reader:
 
 
 class Holders:
-    def __init__(self, registry, book, site="rattlefive.com", balance=None, clock=time.time, rounds=None):
+    def __init__(self, registry, book, site="rattlefive.com", balance=None, clock=time.time, rounds=None, store=None, projects=None):
         self.reg, self.book, self.site, self.balance, self.clock = registry, book, site, balance or Reader(), clock
         self.lock = threading.Lock()
         self.texts, self.people = collections.OrderedDict(), collections.OrderedDict()      # code -> text to sign; hash of a cookie -> who
@@ -121,7 +124,8 @@ class Holders:
         self.tried = {tuple(line.split()) for line in TRIED.read_text(encoding="utf-8").splitlines() if line and line[0] != "#"}
         with registry.lock:
             registry.db.executescript(SCHEMA)
-        self.rounds = rounds or Rounds(registry, Schedule(os.environ.get("RATTLE5_ROUNDS") or SCHEDULE), clock)
+        self.ballots = Ballots(registry, book, lambda: self.tried, store, projects)
+        self.rounds = rounds or Rounds(registry, Schedule(os.environ.get("RATTLE5_ROUNDS") or SCHEDULE), clock, ballots=os.environ.get("RATTLE5_BALLOTS", ""))
 
     def _rows(self, sql, args=()):
         with self.reg.lock:
@@ -225,41 +229,55 @@ class Holders:
 
     def vote(self, cookie, crate, on):
         wallet = self.holder(cookie)
-        r = self._record(crate)
+        lane, name = split(crate)
+        if lane not in self.open_ballots():
+            raise No(409, "That ballot isn't open in this round.")
+        r = self._record(name) if lane == "rust" else self.ballots.item(crate)
         if not r:
-            raise No(404, "We haven't scanned that package yet. Ask for a check first.")
-        if on and r["result"] != "waiting":
+            raise No(404, "That project isn't on the list." if lane == "project" else "We haven't scanned that package yet. Ask for a check first.")
+        if lane != "rust":
+            if on and not self.ballots.waits(crate):
+                raise No(409, WORDS[lane])
+        elif on and r["result"] != "waiting":
             raise No(409, "That package isn't waiting for Rattle, so there's nothing to vote on.")
-        if on and self.was_tried(r):
+        elif on and self.was_tried(r):
             raise No(409, "We've run that one already, and it needs something that our setup can't give it yet.")
+        key = join(lane, r["name"])
         with self.lock:
             if not self.rounds.now()["voting"]:
                 raise No(409, "This round is over. The next one opens when it's counted.")
             n, mine = self.round, None
             if on:
-                mine = [c for c in self._mine(wallet) if c != r["name"]]
+                mine = [c for c in self._mine(wallet) if c != key]
                 if len(mine) >= VOTES:
                     raise No(409, f"You've used all {VOTES} votes. Take one back to vote for this.")
             with self.reg.lock:
                 if on:
-                    self.reg.db.execute(f"INSERT OR IGNORE INTO votes SELECT ?,?,?,? WHERE {OPEN}", (n, wallet, r["name"], self.clock(), n, self.clock()))
+                    self.reg.db.execute(f"INSERT OR IGNORE INTO votes SELECT ?,?,?,? WHERE {OPEN}", (n, wallet, key, self.clock(), n, self.clock()))
                 else:
-                    self.reg.db.execute(f"DELETE FROM votes WHERE round=? AND wallet=? AND crate=? AND {OPEN}", (n, wallet, r["name"], n, self.clock()))
+                    self.reg.db.execute(f"DELETE FROM votes WHERE round=? AND wallet=? AND crate=? AND {OPEN}", (n, wallet, key, n, self.clock()))
                 self.reg.db.commit()
 
     def _mine(self, wallet):
         """What a wallet's votes are on now. A vote for a package that has had its answer since is free again."""
         return [c for (c,) in self._rows("SELECT crate FROM votes WHERE round=? AND wallet=? ORDER BY at", (self.round, wallet)) if self._waiting(c)]
 
-    def _waiting(self, crate):
-        r = self._record(crate)
-        return bool(r) and r["result"] == "waiting" and not self.was_tried(r)
+    def _waiting(self, key):
+        return self.ballots.waits(key)
+
+    def open_ballots(self):
+        """{ballot: how many go first} for the open round."""
+        return parse_ballots(self.rounds.now()["ballots"], TOP)
 
     def was_tried(self, r):
         return (r["name"], r["version"]) in self.tried
 
-    def find(self, q):
+    def find(self, q, lane="rust"):
         """What a search on the holders' page shows: packages that can be voted for, and a word about the one that was named if it can't."""
+        if lane != "rust":
+            if lane not in self.open_ballots():
+                raise No(409, "That ballot isn't open in this round.")
+            return {"named": None, "rows": self.ballots.search(lane, q)}
         target = parse(q) if q else None
         named = None
         if target and not self.book.known(*target):
@@ -287,9 +305,10 @@ class Holders:
         """Everything the holders' page needs."""
         p, tally = self.who(cookie), self._tally()
         mine = self._mine(p["wallet"]) if p else []
-        line = lambda crate, votes: {**{k: self._record(crate)[k] for k in ("name", "version", "downloads", "lines")}, "votes": votes, "mine": crate in mine}
+        line = lambda key, votes: {**self.ballots.item(key), "votes": votes, "mine": key in mine}
         now = self.rounds.now()
-        return {**now, "minimum": MINIMUM, "each": VOTES, "top": TOP, "counting": now["status"] in ("counting", "delayed"),
+        open_ = self.open_ballots()
+        return {**now, "ballots": [{"lane": k, "top": n} for k, n in open_.items()], "minimum": MINIMUM, "each": VOTES, "top": TOP, "counting": now["status"] in ("counting", "delayed"),
                 "votes": [line(*v) for v in tally[:100]], "past": self.rounds.past(1, 3)["rounds"],
                 "me": p and {"wallet": p["wallet"], "held": p["held"], "mine": mine, "left": max(0, VOTES - len(mine))}}
 
@@ -301,14 +320,27 @@ class Holders:
 
     def _result(self, good):
         """What the round picks: (picks, what was voted for and isn't picked with the reason, votes that count)."""
-        tally = self._tally(good)
-        picks = [(crate, self._record(crate)["version"], votes) for crate, votes in tally[:TOP]]
-        left = [{"name": crate, "votes": votes, "why": f"below the top {TOP}"} for crate, votes in tally[TOP:]]
+        tally, picks, left = self._tally(good), [], []
+        for lane, top in self.open_ballots().items():
+            some = [(key, votes) for key, votes in tally if split(key)[0] == lane]
+            picks += [(key, self.ballots.item(key)["version"] or "", votes) for key, votes in some[:top]]
+            left += [{"name": split(key)[1], "lane": lane, "votes": votes, "why": f"below the top {top}"} for key, votes in some[top:]]
         known = {crate for crate, _ in tally}
         for crate, votes in self._rows("SELECT crate, COUNT(*) FROM votes WHERE round=? GROUP BY crate ORDER BY COUNT(*) DESC, crate", (self.round,)):
             if crate not in known:
-                left.append({"name": crate, "why": "its voters hold too little now" if self._waiting(crate) else "it had its answer before the count"})
+                left.append({"name": split(crate)[1], "lane": split(crate)[0], "why": "its voters hold too little now" if self._waiting(crate) else "it had its answer before the count"})
         return picks, left, sum(v for _, v in tally)
+
+    def funding(self):
+        """The projects page: every project, with the votes it has in this round."""
+        votes, now = dict(self._tally()), self.rounds.now()
+        return {"projects": [{**p, "votes": votes.get(join("project", p["id"]), 0)} for p in self.ballots.projects.all()], "voting": now["voting"] and "project" in self.open_ballots(),
+                "closes_at": now["closes_at"], "round": now["round"], "paying": paying()}
+
+    def propose(self, cookie, body):
+        why = self.ballots.projects.propose(self.holder(cookie), body)
+        if why:
+            raise No(400, why)
 
     def preview(self):
         """What counting would pick now. Changes nothing and names nobody."""
@@ -333,7 +365,9 @@ class Holders:
         except BaseException as e:
             self.rounds.delay(n, "We couldn't read every voter's balance, so the count waits. All votes are kept." if isinstance(e, No) else "The count was interrupted and will be tried again. All votes are kept.")
             raise
+        if self.ballots.projects:
+            self.ballots.projects.chosen([split(c)[1] for c, _, _ in picks if split(c)[0] == "project"], n)
         return {"round": n, "voters": voters, "dropped": voters - len(good), "picks": [{"crate": c, "version": v, "votes": k} for c, v, k in picks]}
 
-    def rounds_of(self, crate):
-        return self.rounds.of(crate)
+    def rounds_of(self, crate, lane="rust"):
+        return self.rounds.of(join(lane, crate))

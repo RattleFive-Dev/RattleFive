@@ -35,6 +35,7 @@ from scanner.atlas import Atlas
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
 from scanner.holders import STAY, Holders, No
+from scanner.projects import Projects
 from scanner.nightly import Nightly
 from scanner.registry import PROOF_STATUSES, Registry
 from scanner.rules import redact
@@ -586,7 +587,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             name = row["metrics"].get("crate") if row else args.get("crate", [""])[0][:200] if kind == "crate" else None
             others = book.other_releases(name) if name else []
             return self._send(200 if row else 404, {**(row or {"error": "not in the registry"}), "others": others,
-                                                    "picked": holders.rounds_of(name) if row and name else [],
+                                                    "picked": [{**p, "lane": lane} for lane in ("rust", "linked", "repaired") for p in holders.rounds_of(row["metrics"]["crate"], lane)] if row and row["metrics"].get("crate") else [],
+                                                    "beside": holders.ballots.of(name) if name else [],          # also for a crate that we only know from a check together with others
                                                     "tried": bool(ids) and holders.was_tried(book.records[ids[0]])})
 
         def packages(self, args):
@@ -603,7 +605,7 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             """One page: /api/package?language=python&name=requests"""
             lang, name = args.get("language", [""])[0], args.get("name", [""])[0][:214]
             row = store.one(lang, name) if lang in packages.LANGUAGES and packages.valid(lang, name) else None
-            return self._send(200 if row else 404, row or {"error": "not read yet"})
+            return self._send(200 if row else 404, {**row, "picked": [{**p, "lane": lang} for p in holders.rounds_of(row["name"], lang)]} if row else {"error": "not read yet"})
 
         def map(self):
             """Everything that the map draws. It's always sent compressed; every browser that can draw it can read that."""
@@ -706,8 +708,11 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
                 if what == "vote":
                     if not isinstance(body.get("crate"), str) or not isinstance(body.get("on"), bool):
                         return self._send(400, {"error": "bad request"})
-                    holders.vote(self.cookie(), body["crate"][:64], body["on"])
+                    holders.vote(self.cookie(), body["crate"][:240], body["on"])
                     return self._send(200, holders.show(self.cookie()))
+                if what == "propose" and past and "funding" in past.on:
+                    holders.propose(self.cookie(), body)
+                    return self._send(200, {"sent": True})
                 if what == "check":                 # a whole project's unknown packages in one go
                     names, lang = body.get("crates"), body.get("language", "rust")
                     fits = (lambda x: packages.valid(lang, x)) if lang in packages.LANGUAGES else asked.CRATE.fullmatch
@@ -786,7 +791,13 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             if path == "/api/status" and nightly:
                 return self._send(200, nightly.status())
             if path == "/api/holder/find":
-                return self._send(200, holders.find(urllib.parse.parse_qs(query[:1000]).get("q", [""])[0].strip()[:200]))
+                args = urllib.parse.parse_qs(query[:1000])
+                try:
+                    return self._send(200, holders.find(args.get("q", [""])[0].strip()[:200], args.get("ballot", ["rust"])[0]))
+                except No as e:
+                    return self._send(e.status, {"error": str(e)})
+            if path == "/api/funding" and past and "funding" in past.on:
+                return self._send(200, holders.funding())
             if path == "/api/nightly" and nightly:
                 return self._send(200, nightly.work())
             if path == "/api/rattle/work":
@@ -882,7 +893,7 @@ def main():
         Prechecker(hub, registry, worker.log, worker.crates.download).start()
     store = Store(registry)
     Reacher(store, worker.asked, worker.log, walk=not args.no_packages).start()
-    holders = Holders(registry, worker.book, "rattlefive.com" if args.public else f"127.0.0.1:{args.port}")
+    holders = Holders(registry, worker.book, "rattlefive.com" if args.public else f"127.0.0.1:{args.port}", store=store, projects=Projects(registry))
     nightly = None
     if args.public:                                      # only the public site shares its list with the job on GitHub and takes in what comes back
         nightly = Nightly(registry, worker.book, store, holders, worker, COMPILER["commit"])

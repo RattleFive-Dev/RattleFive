@@ -9,10 +9,13 @@ next round are one transaction. Then the votes are deleted, and with them the wa
     python -m scanner.rounds count   --db PATH      count the round if its deadline has passed. The site does this by itself
     python -m scanner.rounds waiting --db PATH      picks that have no answer yet
 """
+import collections
 import datetime
 import json
 import re
 import time
+
+from .ballots import LANES, join, split
 
 try:
     from zoneinfo import ZoneInfo
@@ -24,7 +27,7 @@ NOTICE = 72 * 3600                  # the first deadline after a new installatio
 LEASE = 900                         # a count that was cut off can be taken over after this many seconds
 RETRIES = 3                         # nights that a pick without an answer is tried again
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-FINAL = {"verified": "verified", "partial": "passed", "no functions": "passed", "bundled program": "passed", "turned down": "turned_down", "needs more": "no_fair_answer"}
+FINAL = {"verified": "verified", "partial": "passed", "no functions": "passed", "bundled program": "passed", "turned down": "turned_down", "needs more": "no_fair_answer", "proved": "proved", "not proved": "not_proved", "not tried": "no_fair_answer"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rounds (
     id INTEGER PRIMARY KEY, opens_at REAL, closes_at REAL, zone TEXT NOT NULL, rules TEXT NOT NULL, status TEXT NOT NULL,   -- open, counting, delayed, closed
@@ -32,6 +35,7 @@ CREATE TABLE IF NOT EXISTS rounds (
 CREATE TABLE IF NOT EXISTS picks (round INTEGER, crate TEXT, version TEXT, votes INTEGER, at REAL, PRIMARY KEY (round, crate));
 CREATE TABLE IF NOT EXISTS pick_runs (round INTEGER, crate TEXT, file TEXT, answer TEXT, compiler TEXT, error TEXT, seconds REAL, at REAL, PRIMARY KEY (round, crate, file));
 """
+ROUND_COLUMNS = {"ballots": "TEXT NOT NULL DEFAULT ''"}         # what could be voted on besides Rust packages, as in RATTLE5_BALLOTS
 COLUMNS = {"place": "INTEGER", "sha256": "TEXT", "state": "TEXT NOT NULL DEFAULT 'queued'", "answered_at": "REAL"}
 
 
@@ -71,14 +75,16 @@ def fingerprint(crate, version):
 
 
 class Rounds:
-    def __init__(self, registry, schedule=None, clock=time.time, fingerprint=fingerprint):
+    def __init__(self, registry, schedule=None, clock=time.time, fingerprint=fingerprint, ballots=""):
+        self.ballots = ballots                  # for the rounds that open from now on. An open one keeps its own
         self.reg, self.schedule, self.clock, self.fingerprint = registry, schedule or Schedule(), clock, fingerprint
         with registry.lock:
             registry.db.executescript(SCHEMA)
-            have = {r[1] for r in registry.db.execute("PRAGMA table_info(picks)")}
-            for name, kind in COLUMNS.items():
-                if name not in have:
-                    registry.db.execute(f"ALTER TABLE picks ADD COLUMN {name} {kind}")
+            for table, columns in (("picks", COLUMNS), ("rounds", ROUND_COLUMNS)):
+                have = {r[1] for r in registry.db.execute(f"PRAGMA table_info({table})")}
+                for name, kind in columns.items():
+                    if name not in have:
+                        registry.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
             registry.db.commit()
         n = registry.get_meta("holder_round") or 1
         with registry.lock:                     # rounds from before this table: only what is known about them
@@ -95,7 +101,7 @@ class Rounds:
             return self.reg.db.execute(sql, args).fetchall()
 
     def _open(self, n, opens, closes):
-        self.reg.db.execute("INSERT INTO rounds (id, opens_at, closes_at, zone, rules, status) VALUES (?,?,?,?,?,'open')", (n, opens, closes, self.schedule.zone, self.schedule.text))
+        self.reg.db.execute("INSERT INTO rounds (id, opens_at, closes_at, zone, rules, status, ballots) VALUES (?,?,?,?,?,'open',?)", (n, opens, closes, self.schedule.zone, self.schedule.text, self.ballots))
 
     # ---- the open round ----
     @property
@@ -105,9 +111,9 @@ class Rounds:
     def now(self):
         """The open round as the page shows it."""
         n = self.number
-        opens, closes, zone, rules, status, reason = self._rows("SELECT opens_at, closes_at, zone, rules, status, reason FROM rounds WHERE id=?", (n,))[0]
+        opens, closes, zone, rules, status, reason, ballots = self._rows("SELECT opens_at, closes_at, zone, rules, status, reason, ballots FROM rounds WHERE id=?", (n,))[0]
         over = closes is not None and self.clock() >= closes
-        return {"round": n, "opens_at": opens, "closes_at": closes, "zone": zone, "rules": rules, "voting": status == "open" and closes is not None and not over, "status": "paused" if closes is None else "counting" if status == "open" and over else status, "reason": reason}
+        return {"round": n, "opens_at": opens, "closes_at": closes, "zone": zone, "rules": rules, "voting": status == "open" and closes is not None and not over, "status": "paused" if closes is None else "counting" if status == "open" and over else status, "reason": reason, "ballots": ballots}
 
     def due(self):
         r = self.now()
@@ -130,15 +136,19 @@ class Rounds:
 
     def finish(self, n, voters, dropped, votes, picks, left_out, reason=""):
         """`picks` is [(crate, version, votes)], best first. All of it happens or none of it."""
-        now, marks = self.clock(), [self.fingerprint(c, v) for c, v, _ in picks]
+        now, places = self.clock(), collections.Counter()
+        marks = [None if split(c)[0] in ("python", "javascript", "project") else self.fingerprint(split(c)[1], v) for c, v, _ in picks]
+        rows = []
+        for (c, v, k), sha in zip(picks, marks):                          # every ballot has its own first place
+            places[split(c)[0]] += 1
+            rows.append((n, c, v, k, now, places[split(c)[0]], sha, "chosen" if split(c)[0] == "project" else "queued"))
         with self.reg.lock:
             try:
                 done = self.reg.db.execute("UPDATE rounds SET status='closed', counted_at=?, voters=?, dropped=?, votes=?, reason=?, left_out=? WHERE id=? AND status='counting'",
                                            (now, voters, dropped, votes, reason, json.dumps(left_out), n)).rowcount
                 if done != 1:
                     raise RuntimeError("another process counted this round")
-                self.reg.db.executemany("INSERT INTO picks (round, crate, version, votes, at, place, sha256, state) VALUES (?,?,?,?,?,?,?,'queued')",
-                                        [(n, c, v, k, now, i, sha) for i, ((c, v, k), sha) in enumerate(zip(picks, marks), 1)])
+                self.reg.db.executemany("INSERT INTO picks (round, crate, version, votes, at, place, sha256, state) VALUES (?,?,?,?,?,?,?,?)", rows)
                 self.reg.db.execute("DELETE FROM votes WHERE round=?", (n,))
                 self._open(n + 1, now, self.schedule.after(now))
                 self.reg.db.execute("INSERT OR REPLACE INTO meta VALUES ('holder_round', ?)", (json.dumps(n + 1),))
@@ -148,27 +158,28 @@ class Rounds:
                 raise
 
     # ---- what became of the picks ----
-    def queue(self):
-        """[(crate, version), ...] still to be checked, in the order of their rounds and places."""
-        return self._rows("SELECT crate, version FROM picks WHERE state='queued' ORDER BY round, place, crate")
+    def queue(self, lane="rust"):
+        """[(name, version), ...] on one ballot still to be checked, in the order of their rounds and places."""
+        return [(split(c)[1], v) for c, v in self._rows("SELECT crate, version FROM picks WHERE state='queued' ORDER BY round, place, crate") if split(c)[0] == lane]
 
-    def answer(self, row, file):
+    def answer(self, row, file, lane="rust"):
         """Take in one row of a night's results. Only the very release that was picked gets it, and only if its hash is the one that was frozen."""
-        for n, sha, state in self._rows("SELECT round, sha256, state FROM picks WHERE crate=? AND version=?", (row["crate"], row["version"])):
-            if self._rows("SELECT 1 FROM pick_runs WHERE round=? AND crate=? AND file=?", (n, row["crate"], file)):
+        crate = join(lane, row["crate"])
+        for n, sha, state in self._rows("SELECT round, sha256, state FROM picks WHERE crate=? AND version=?", (crate, row["version"])):
+            if self._rows("SELECT 1 FROM pick_runs WHERE round=? AND crate=? AND file=?", (n, crate, file)):
                 continue
             same = not sha or not row.get("sha256") or sha == row["sha256"]
             group = row["group"] if same else "other files"
             with self.reg.lock:
-                self.reg.db.execute("INSERT INTO pick_runs VALUES (?,?,?,?,?,?,?,?)", (n, row["crate"], file, group, str(row.get("compiler") or ""), str(row.get("error") or "")[:300], row.get("seconds") if isinstance(row.get("seconds"), (int, float)) else None, self.clock()))
-                tries = self.reg.db.execute("SELECT COUNT(*) FROM pick_runs WHERE round=? AND crate=?", (n, row["crate"])).fetchone()[0]
+                self.reg.db.execute("INSERT INTO pick_runs VALUES (?,?,?,?,?,?,?,?)", (n, crate, file, group, str(row.get("compiler") or ""), str(row.get("error") or "")[:300], row.get("seconds") if isinstance(row.get("seconds"), (int, float)) else None, self.clock()))
+                tries = self.reg.db.execute("SELECT COUNT(*) FROM pick_runs WHERE round=? AND crate=?", (n, crate)).fetchone()[0]
                 new = FINAL.get(group) or ("no_answer" if tries >= RETRIES else None)
                 if state == "queued" and new:
-                    self.reg.db.execute("UPDATE picks SET state=?, answered_at=?, sha256=COALESCE(sha256, ?) WHERE round=? AND crate=?", (new, self.clock(), row.get("sha256") if same else None, n, row["crate"]))
+                    self.reg.db.execute("UPDATE picks SET state=?, answered_at=?, sha256=COALESCE(sha256, ?) WHERE round=? AND crate=?", (new, self.clock(), row.get("sha256") if same else None, n, crate))
                 self.reg.db.commit()
 
     def of(self, crate):
-        """The rounds that picked a crate, with the version each time."""
+        """The rounds that picked something, with the version each time. `crate` is its key on the ballot."""
         return [{"round": n, "version": v, "state": s, "votes": k} for n, v, s, k in self._rows("SELECT round, version, state, votes FROM picks WHERE crate=? ORDER BY round", (crate,))]
 
     # ---- the archive ----
@@ -189,8 +200,9 @@ class Rounds:
         picks = []
         for crate, version, votes, place, sha, state, at in self._rows("SELECT crate, version, votes, place, sha256, state, answered_at FROM picks WHERE round=? ORDER BY place, votes DESC, crate", (n,)):
             runs = [dict(zip(("file", "answer", "compiler", "error", "seconds", "at"), x)) for x in self._rows("SELECT file, answer, compiler, error, seconds, at FROM pick_runs WHERE round=? AND crate=? ORDER BY at", (n, crate))]
-            picks.append({"name": crate, "version": version, "votes": votes, "place": place, "sha256": sha, "state": state, "answered_at": at, "runs": runs})
-        return {"round": n, **r, "left_out": json.loads(r["left_out"]), "picks": picks, "answered": sum(p["state"] != "queued" for p in picks)}
+            picks.append({"name": split(crate)[1], "lane": split(crate)[0], "version": version, "votes": votes, "place": place, "sha256": sha, "state": state, "answered_at": at, "runs": runs})
+        picks.sort(key=lambda p: LANES.index(p["lane"]))
+        return {"round": n, **r, "left_out": json.loads(r["left_out"]), "picks": picks, "answered": sum(p["state"] not in ("queued", "chosen") for p in picks)}
 
 
 def main(args=None):
@@ -210,7 +222,7 @@ def main(args=None):
     if a.what == "status":
         out = {"now": h.rounds.now(), "votes": len(h._rows("SELECT 1 FROM votes WHERE round=?", (h.round,))), "past": h.rounds.past(1, 5)["rounds"]}
     elif a.what == "waiting":
-        out = [{"crate": c, "version": v} for c, v in h.rounds.queue()]
+        out = [{"ballot": lane, "crate": c, "version": v} for lane in LANES for c, v in h.rounds.queue(lane)]
     else:
         try:
             out = h.preview() if a.what == "dry-run" else h.close()

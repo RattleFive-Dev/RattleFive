@@ -7,6 +7,8 @@ looks there for files that it hasn't taken in yet. So GitHub needs no password f
     evidence/nightly/DAY.jsonl      what Rattle's compiler said about crates, sorted by compiler/sort_results.py
     quixote/results/DAY.jsonl       what Quixote said about Python packages
     hail/results/DAY.jsonl          what Hail said about JavaScript packages
+    evidence/linked/DAY.jsonl       what Rattle said about crates checked together with the ones they need
+    evidence/repaired/DAY.jsonl     what Rattle said about copies with our edits, never about the crates as published
 
 It also counts the holders' round when its deadline has passed. See rounds.py.
 """
@@ -22,8 +24,9 @@ from .book import plain
 
 REPO = "https://raw.githubusercontent.com/RattleFive-Dev/RattleFive/main/"
 INDEX = "evidence/nightly/index.txt"
-LINE = re.compile(r"((evidence/nightly|quixote/results|hail/results)/(\d{4}-\d\d-\d\d)(?:-\d{1,3})?\.jsonl) ([0-9a-f]{64})")
+LINE = re.compile(r"((evidence/nightly|evidence/linked|evidence/repaired|quixote/results|hail/results)/(\d{4}-\d\d-\d\d)(?:-\d{1,3})?\.jsonl) ([0-9a-f]{64})")
 LANGUAGE = {"quixote/results": "python", "hail/results": "javascript"}
+SIDE = {"evidence/linked": "linked", "evidence/repaired": "repaired"}
 MOST_CRATES, MOST_PACKAGES = 1600, 800      # for one night, and for each of Python and JavaScript
 LIMIT = 20_000_000
 LOOK_EVERY = 15 * 60
@@ -87,7 +90,8 @@ class Nightly(threading.Thread):
                 picks = self.holders.rounds.queue()          # at the version that was voted on, even if there's a newer one
                 every = list(dict.fromkeys([*picks, *((r["name"], r["version"]) for r in rows)]))
                 self.kept = self.clock(), {"rattle": self.commit, "waiting": len(rows), "picked": len(picks), "rust": [list(x) for x in every[:MOST_CRATES]],
-                                           **{lang: self.store.to_prove(lang, MOST_PACKAGES) for lang in ("python", "javascript")}}
+                                           **{lang: [list(x) for x in dict.fromkeys([*self.holders.rounds.queue(lang), *map(tuple, self.store.to_prove(lang, MOST_PACKAGES))])][:MOST_PACKAGES] for lang in ("python", "javascript")},
+                                           **{lane: [list(x) for x in self.holders.rounds.queue(lane)] for lane in ("linked", "repaired")}}
             return self.kept[1]
 
     def status(self):
@@ -125,7 +129,16 @@ class Nightly(threading.Thread):
             rows = [json.loads(x) for x in data.decode("utf-8").splitlines()]
             if folder in LANGUAGE:
                 self.store.take(LANGUAGE[folder], rows, day)
+                for r in rows:
+                    good = r["proved"] is True and r["prover"] is True and r["checker"] is True
+                    self.holders.rounds.answer({"crate": r["name"], "version": r["version"], "sha256": r.get("sha256"), "error": (r.get("stops") or [""])[0], "group": "proved" if good else "not tried" if r.get("tried") is False else "not proved"}, path, LANGUAGE[folder])
                 self.worker.log(f"nightly {len(rows)} {'Python' if folder[0] == 'q' else 'JavaScript'} packages tried, {sum(r['proved'] is True for r in rows)} proved", "ok", "nightly")
+            elif folder in SIDE:
+                lane = SIDE[folder]
+                self.holders.ballots.take(lane, rows, path, self.clock())
+                for r in rows:
+                    self.holders.rounds.answer(r, path, lane)
+                self.worker.log(f"nightly {len(rows)} {'crates checked together with what they need' if lane == 'linked' else 'edited copies checked'}, {sum(r['group'] == 'verified' for r in rows)} passed", "ok", "nightly")
             else:
                 self.crates(rows, path)
             done.append(path)
@@ -166,10 +179,15 @@ class Nightly(threading.Thread):
             got = self.holders.close()
             self.worker.log(f"holders round {got['round']} counted: " + (f"{len(got['picks'])} packages go first tonight" if got["picks"] else "nobody voted"), "ok", "holders")
 
+    def pools(self):
+        """Read what the research pools hold, if payments are on."""
+        if self.holders.ballots.projects:
+            self.holders.ballots.projects.look()
+
     def run(self):
         looked = -LOOK_EVERY
         while True:
-            for due, do in ((True, self.count), (time.monotonic() - looked >= LOOK_EVERY, self.look)):
+            for due, do in ((True, self.count), (True, self.pools), (time.monotonic() - looked >= LOOK_EVERY, self.look)):
                 if due:
                     try:
                         if do == self.look:

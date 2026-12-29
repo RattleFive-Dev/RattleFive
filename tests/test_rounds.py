@@ -35,6 +35,7 @@ class RoundTests(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.path = os.path.join(self.folder.name, "r.db")
         self.reg = Registry(self.path)
+        self.reg.db.execute("PRAGMA synchronous=OFF")            # the disk is the slow part of these tests
         self.addCleanup(self.folder.cleanup)
         self.addCleanup(self.reg.db.close)
         for i in range(25):
@@ -96,7 +97,7 @@ class RoundTests(unittest.TestCase):
             got = self.h.rounds.one(r)
             self.assertEqual(len(got["picks"]), min(n, 20))
             self.assertEqual([p["name"] for p in got["picks"]][:2], [f"c{n - 1:02}", f"c{n - 2:02}"][:min(n, 2)])           # the same number of votes: whichever got its first vote earlier
-            self.assertEqual(got["left_out"], [{"name": "c00", "votes": 1, "why": "below the top 20"}] if n == 21 else [])
+            self.assertEqual(got["left_out"], [{"name": "c00", "votes": 1, "lane": "rust", "why": "below the top 20"}] if n == 21 else [])
             self.assertEqual([p["place"] for p in got["picks"]], list(range(1, min(n, 20) + 1)))
 
     def test_balances_that_fell_or_cannot_be_read(self):
@@ -113,7 +114,7 @@ class RoundTests(unittest.TestCase):
         self.h.close()
         got = self.h.rounds.one(1)
         self.assertEqual(([(p["name"], p["votes"]) for p in got["picks"]], got["voters"], got["dropped"]), ([("c02", 1)], 2, 1))
-        self.assertEqual(got["left_out"], [{"name": "c01", "why": "its voters hold too little now"}])
+        self.assertEqual(got["left_out"], [{"name": "c01", "lane": "rust", "why": "its voters hold too little now"}])
         said = "\n".join(self.reg.db.iterdump())
         self.assertNotIn("stays", said)                                                     # no wallet is left anywhere
         self.assertNotIn("'gone'", said)

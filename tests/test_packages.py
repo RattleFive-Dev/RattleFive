@@ -112,7 +112,11 @@ class PackageTests(unittest.TestCase):
             p = Proved(d)
         self.assertEqual(p.found, {("python", "zope-event", "1"): "2026-01-01"})
         self.assertEqual((p.get("python", "zope_event", "1"), p.get("python", "zope.event", "2"), p.get("rust", "zope.event", "1")), ({"by": "Quixote", "on": "2026-01-01"}, None, None))
-        self.assertEqual([len(Proved().releases(lang)) for lang in ("python", "javascript")], [77, 163])          # the results in this repo
+        for lang, folder, first in (("python", "quixote", 77), ("javascript", "hail", 163)):                      # the results in this repo, which grow every night
+            rows = [json.loads(x) for f in (pathlib.Path(__file__).resolve().parent.parent / folder / "results").glob("*.jsonl") for x in f.read_text("utf-8").splitlines()]
+            good = {(sources.key(lang, r["name"]), r["version"]) for r in rows if r["proved"] and r["prover"] and r["checker"]}
+            self.assertEqual(len(Proved().releases(lang)), len(good))
+            self.assertGreaterEqual(len(good), first)
 
     def test_a_malware_report_flags_it(self):
         self.reports["beta"] = ["GHSA-1", "MAL-2026-1"]

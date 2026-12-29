@@ -303,7 +303,7 @@ def checks(db, root=HERE, log=print):
     n, times = 0, collections.Counter()
     db.execute("BEGIN")
     db.execute("DELETE FROM proof")
-    for kind, lang, files in (("rattle", "rust", [*root.glob("evidence/rattle-*.jsonl"), *root.glob("evidence/nightly/*.jsonl")]), ("linked", "rust", root.glob("evidence/linked-*.jsonl")), ("repaired", "rust", root.glob("evidence/repaired-*.jsonl")),
+    for kind, lang, files in (("rattle", "rust", [*root.glob("evidence/rattle-*.jsonl"), *root.glob("evidence/nightly/*.jsonl")]), ("linked", "rust", root.glob("evidence/linked/*.jsonl")), ("repaired", "rust", root.glob("evidence/repaired/*.jsonl")),
                               ("quixote", "python", root.glob("quixote/results/*.jsonl")), ("hail", "javascript", root.glob("hail/results/*.jsonl"))):
         for file in sorted(files):
             day, path = re.search(r"\d{4}-\d\d-\d\d", file.name), file.relative_to(root).as_posix()

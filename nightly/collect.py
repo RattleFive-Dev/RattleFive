@@ -14,8 +14,8 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 INDEX = "evidence/nightly/index.txt"
-FOLDERS = {"rust": "evidence/nightly", "python": "quixote/results", "javascript": "hail/results"}
-KEYS = {"rust": ("crate", "version", "group"), "python": ("name", "version", "proved"), "javascript": ("name", "version", "proved")}
+FOLDERS = {"rust": "evidence/nightly", "linked": "evidence/linked", "repaired": "evidence/repaired", "python": "quixote/results", "javascript": "hail/results"}
+KEYS = {"rust": ("crate", "version", "group"), "linked": ("crate", "version", "group"), "repaired": ("crate", "version", "group"), "python": ("name", "version", "proved"), "javascript": ("name", "version", "proved")}
 
 
 def sort(plan, parts, out):
@@ -32,18 +32,21 @@ def sort(plan, parts, out):
         rows = [json.loads(x) for x in open(part / "results.jsonl", encoding="utf-8")]
         rows = [r for r in rows if not (r["status"] == "error" and (r["errors"] or [""])[0].startswith("download failed"))]      # these come up again
         (part / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        raw |= {(r["crate"], r["version"]): r for r in rows}
+        raw |= {(r["crate"], r["version"], r.get("tag", "")): r for r in rows}
     done = []
     if raw:
         sort_results.main(plan / "crates.jsonl", parts, out / "sorted.jsonl")
         done = [json.loads(x) for x in open(out / "sorted.jsonl", encoding="utf-8")]
         (out / "sorted.jsonl").unlink()
         for r in done:
-            if goals := raw[r["crate"], r["version"]].get("goals"):
+            if goals := raw[r["crate"], r["version"], r.get("tag", "")].get("goals"):
                 r["goals"] = [g[:300] for g in goals[:20]]
     done += [{**json.loads(x), "group": "no answer", "error": "crates.io's index has no checksum for it"} for x in open(plan / "gone.jsonl", encoding="utf-8")]
-    if done:
-        (out / "rust.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in done), encoding="utf-8", newline="\n")
+    stopped = json.loads((plan / "stopped.json").read_text("utf-8")) if (plan / "stopped.json").is_file() else {}
+    for name, tag in (("rust", ""), ("linked", "-linked"), ("repaired", "-repaired")):
+        some = [{k: v for k, v in r.items() if k != "tag"} for r in done if r.get("tag", "") == tag] + stopped.get(name, [])
+        if some:
+            (out / f"{name}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in some), encoding="utf-8", newline="\n")
 
 
 def place(out, day, here=HERE):

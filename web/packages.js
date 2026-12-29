@@ -69,7 +69,7 @@ function makePackages(kit) {
   // ---------- one package ----------
   function draw(r) {
     const [, home, address] = LANGS[r.language], head = el("h2", null, r.name), steps = el("ol", "steps reach"); head.append(" ", el("span", "ver", r.version));
-    const parts = [head, el("p", "verdict " + r.result, label(r.result)), el("p", "says", SAYS[r.result] + (r.note ? " " + r.note : ""))];
+    const parts = [head, el("p", "verdict " + r.result, label(r.result)), el("p", "says", SAYS[r.result] + (r.note ? " " + r.note : "")), kit.holders().picked(r.picked)];
     for (const f of r.flags) steps.append(stage(f.title, "bad", f.path ? `${f.path}${f.line ? ":" + f.line : ""}` : ""));
     for (const k in KINDS) if (r.reach[k]) {
       const where = el("div", "small"), e = r.reach[k];

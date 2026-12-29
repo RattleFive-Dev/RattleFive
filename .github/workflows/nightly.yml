@@ -73,7 +73,9 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ needs.plan.outputs.count }}
-        run: python3 compiler/batch.py /tmp/compiler/rattle "$RUNNER_TEMP/plan/crates.jsonl" "$SHARD" "$SHARDS" "$RUNNER_TEMP/work"
+        run: |   # with a cap on its memory, so that one heavy crate loses its own check and not the whole machine
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" -p MemoryMax=13G -p MemorySwapMax=11G -p OOMPolicy=continue -p CPUWeight=50 --setenv=USER="$USER" --setenv=HOME="$HOME" --setenv=PATH="$PATH" \
+            python3 compiler/batch.py /tmp/compiler/rattle "$RUNNER_TEMP/plan/crates.jsonl" "$SHARD" "$SHARDS" "$RUNNER_TEMP/work"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
