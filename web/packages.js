@@ -96,7 +96,7 @@ function makePackages(kit) {
     fact("Downloads in a month", num(r.downloads)); fact("Code files read", num(r.files)); fact("Lines read", num(r.lines)); fact("Released", r.released); fact("Read on", day(r.at)); fact("What we read", r.file);
     fact("Security reports", known == null ? "We couldn't reach OSV to look" : known.length ? null : "none known to OSV");
     const links = el("p", "links"); links.append(link(address(r.name), "On " + home), link("#/map" + pageOf(r.language, r.name).slice(1), "See it on the map"), button("Copy link", async (b) => { try { await navigator.clipboard.writeText(location.href); b.textContent = "Copied"; } catch (e) { b.textContent = "Copy it from the address bar"; } setTimeout(() => { b.textContent = "Copy link"; }, 1800); }));
-    parts.push(facts, links, el("p", "says small", (r.proved ? "Everything else on this page is a reading and not a proof. " : "This is a reading and not a proof. ") + "We never run the code, and code can be written to hide what it does. It isn't the same as Verified, which only Rust packages can be."));
+    parts.push(kit.versions(r.language, r.name), facts, links, el("p", "says small", (r.proved ? "Everything else on this page is a reading and not a proof. " : "This is a reading and not a proof. ") + "We never run the code, and code can be written to hide what it does. It isn't the same as Verified, which only Rust packages can be."));
     frame(...parts); document.title = `${r.name} · Rattle 5`;
   }
   async function one(l, name) {

@@ -148,7 +148,7 @@
     const copy = el("button", "go", "Copy link"); copy.type = "button";
     copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(location.href); copy.textContent = "Copied"; } catch (e) { copy.textContent = "Copy it from the address bar"; } setTimeout(() => { copy.textContent = "Copy link"; }, 1800); });
     links.append(copy);
-    frame(head, verdict, says, holders.crate(r, name), steps, ...others, facts, links);
+    frame(head, verdict, says, holders.crate(r, name), steps, ...others, m.crate ? evidence.versions("rust", name) : "", facts, links);
     document.title = `${name} · Rattle 5`;
   }
   async function one(kind, name) {
@@ -236,10 +236,11 @@
     text.id = "lock-text"; text.placeholder = "Or paste what's in it here"; text.setAttribute("aria-label", "The contents of your lock file"); text.spellcheck = false; text.value = pasted;
     look.type = example.type = "button"; look.addEventListener("click", () => open(text.value, "Your project"));
     example.addEventListener("click", async () => { const mine = ++turn; try { const r = await fetch("example.lock"); if (!r.ok) throw 0; const t = await r.text(); if (mine === turn) open(t, "tokio 1.55.0"); } catch (e) { if (mine === turn) drop("The site didn't answer. Try again in a moment."); } });
-    row.append(look, example);
+    row.append(look, example); const alone = el("button", "go", "Check it without sending anything"); alone.type = "button"; alone.hidden = true; evidence.ready().then((yes) => { alone.hidden = !yes; }); row.append(alone);
+    alone.addEventListener("click", async () => { const back = el("button", "go", "Check another"), t = text.value; back.type = "button"; back.addEventListener("click", () => drop()); turn++; await evidence.stayHere(t, page, back); });
     const warn = problem ? [el("p", "problem", problem)] : []; if (problem) warn[0].setAttribute("role", "alert");
     page(el("h2", null, "Check your project"), el("p", "says", "See what we know about every package your project uses. For Rust we need Cargo.lock. For Python, poetry.lock, uv.lock or requirements.txt. For JavaScript, package-lock.json."),
-      ...warn, zone, text, row, el("p", "says small", "Your browser reads the file. It sends us only the names and versions of packages from crates.io, PyPI and npm, and we don't keep them."));
+      ...warn, zone, text, row, el("p", "says small", "Your browser reads the file. It sends us only the names and versions of packages from crates.io, PyPI and npm, and we don't keep them. Checked without sending anything, it's compared here with a list that we give everyone: paste the file for that."));
   }
   function report() {
     if (project.language) return packages.report(project, () => { project = null; drop(); });
@@ -287,15 +288,16 @@
   addEventListener("dragleave", (e) => { if (!e.relatedTarget) book.classList.remove("over"); });
   addEventListener("drop", (e) => { book.classList.remove("over"); if (here()) { e.preventDefault(); take(e.dataTransfer.files[0]); } });
 
+  const evidence = makeEvidence({ el, link, num, day, trouble, frame });
   const holders = makeHolders({ el, link, num, human, ask, label, trouble, submit, take: (...parts) => page(...parts) });
-  const packages = makePackages({ el, link, num, human, ask, trouble, submit, frame, page, day, stage, route: () => route(), holders: () => holders });
+  const packages = makePackages({ el, link, num, human, ask, trouble, submit, frame, page, day, stage, versions: (l, n) => evidence.versions(l, n), route: () => route(), holders: () => holders });
   const atlas = makeMap({ el, link, num, human, trouble, label, packages: () => packages });
   const langOf = (h) => (h.match(/^#\/(python|javascript)\b/) || [])[1];
 
   // ---------- which of them to show ----------
   function route() {
     clearTimeout(poll);
-    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|python|javascript|agents|map)\b/.test(h), chart = /^#\/map\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+    const h = location.hash, live = !/^#\/(all|crate|repo|check|project|holders|python|javascript|agents|map|receipt)\b/.test(h), chart = /^#\/map\b/.test(h), mine = h.startsWith("#/project"), votes = h.startsWith("#/holders"), lang = langOf(h) || langOf("#/" + (h.match(/^#\/check\/(\w+)/) || [])[1]), robots = h.startsWith("#/agents"), part = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
     document.body.classList.toggle("book-view", !live); book.hidden = live; document.querySelector("main").hidden = !live;
     for (const [id, on] of [["v-live", live], ["v-all", !live && !mine && !votes && !lang && !robots && !chart], ["v-map", chart], ["v-python", lang === "python"], ["v-javascript", lang === "javascript"], ["v-agents", robots], ["v-project", mine], ["v-holders", votes]]) {
       $(id).classList.toggle("on", on); if (on) { $(id).setAttribute("aria-current", "page"); const row = $(id).parentNode; if (row.scrollWidth > row.clientWidth) row.scrollLeft = $(id).offsetLeft - row.offsetLeft - 40; } else $(id).removeAttribute("aria-current");
@@ -303,7 +305,8 @@
     document.title = "Rattle 5 · repository verifier";
     packages.stop(); atlas.stop(); document.body.classList.toggle("map-view", chart);
     if (live) { turn++; return; }
-    if (chart) { turn++; back = "#/map"; return atlas.show(h.slice(6)); }
+    if (chart) { turn++; back = "#/map"; return atlas.show(h.slice(5).replace(/^\//, "")); }
+    if (h.startsWith("#/receipt/")) { turn++; return evidence.receipt(h.slice(10)); }
     if (robots) { turn++; return packages.agents(); }
     if (langOf(h)) {
       turn++; const rest = h.slice(2 + lang.length);

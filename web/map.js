@@ -6,7 +6,7 @@ function makeMap(kit) {
   const CITIES = [["rust", "Rust"], ["python", "Python"], ["javascript", "JavaScript"]], TITLE = Object.fromEntries(CITIES);
   const COLORS = { verified: "#74e3a0", passed: "#9fd8c0", turned_down: "#f2c14e", waiting: "#7cc7ff", held: "#6f8078", flagged: "#ff5470", closed: "#74e3a0", leans: "#9fd8c0", reaches: "#7cc7ff", unclear: "#f2c14e" };
   const ORDER = ["verified", "passed", "waiting", "held", "turned_down", "flagged", "closed", "leans", "reaches", "unclear"];
-  const USES = "#ffffff", USED = "#ff9e64", rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const UNKNOWN = "#46544d", USES = "#ffffff", USED = "#ff9e64", rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
   const says = (l, r) => l === "rust" ? label(r) : packages().label(r), pageOf = (b) => b.city.lang === "rust" ? "#/crate/" + encodeURIComponent(b.name) : packages().pageOf(b.city.lang, b.name);
   const mapOf = (b) => `#/map/${b.city.lang}/` + b.name.split("/").map(encodeURIComponent).join("/").replace("%40", "@");
   const book = document.getElementById("book"), calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -47,6 +47,7 @@ function makeMap(kit) {
   const STEP = { lines: 0.9, used: 2 }, RISE = { lines: (p) => 0.15 + 0.9 * Math.log10(1 + (p.lines || 0)), used: (p) => 0.15 + p.used.length / 5 };      // a band up the wall is one STEP
 
   // ---------- the camera: a point it looks at, how much ground it sees there, where it faces, and its lens ----------
+  let only = null;                               // what stays lit, when only some kinds are wanted
   const VIEWS = { map: { pitch: Math.PI / 2, fov: 0.05 }, fly: { pitch: 0.6, fov: 0.8 }, walk: { pitch: 0, fov: 1.05, span: 0.01, y: 0.7 } };
   let view = "map", cam = { x: 0, y: 0, z: 0, span: 300, yaw: 0, ...VIEWS.map }, W = 1, H = 1, P = null, moving = null, picked = null, near = new Set(), over = null, height = "lines", roadsOn = true, focus = "";
   function aim() {
@@ -66,6 +67,7 @@ function makeMap(kit) {
   function hit(px, py) {
     const d = ray(px, py), e = P.e, ix = 1 / (d[0] || 1e-9), iy = 1 / (d[1] || 1e-9), iz = 1 / (d[2] || 1e-9); let best = null, bt = Infinity;
     for (const p of world.all) {
+      if (p.gone) continue;
       let a = (p.x - HALF - e[0]) * ix, b = (p.x + HALF - e[0]) * ix, lo = Math.min(a, b), hi = Math.max(a, b);
       a = (p.z - HALF - e[2]) * iz; b = (p.z + HALF - e[2]) * iz; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b)); if (hi < lo || hi < 0 || lo > bt) continue;
       a = -e[1] * iy; b = (p.h - e[1]) * iy; lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
@@ -90,7 +92,7 @@ function makeMap(kit) {
     layout(location=0) in vec3 p; layout(location=1) in vec3 n; layout(location=2) in vec2 at; layout(location=3) in float h; layout(location=4) in vec4 c; layout(location=5) in float lit;
     uniform mat4 m; uniform float half_; uniform float dim; uniform vec3 eye; out vec3 col; out vec3 spot; out float y; out float top; out float far;
     void main() { vec3 w = vec3(at.x + p.x * half_, p.y * h, at.y + p.z * half_); gl_Position = m * vec4(w, 1.); y = w.y; top = n.y; far = distance(w, eye);
-      vec3 base = lit > 1.5 ? mix(c.rgb, vec3(1.), .55) : c.rgb; float shade = n.y > .5 ? 1. : abs(n.x) > .5 ? .66 : .5;
+      if (lit > 3.5) gl_Position = vec4(2., 2., 2., 1.); vec3 base = lit > 1.5 ? mix(c.rgb, vec3(1.), .55) : c.rgb; float shade = n.y > .5 ? 1. : abs(n.x) > .5 ? .66 : .5;
       float k = lit < .5 ? dim : lit > 2.5 ? 1. : .9; col = base * shade * k; spot = vec3(p.xz, n.y > .5 && c.a > .5 ? k : 0.); }`;
   const BOX_F = `#version 300 es
     precision highp float; in vec3 col; in vec3 spot; in float y; in float top; in float far; uniform float step_; uniform float fog; out vec4 o;
@@ -105,7 +107,7 @@ function makeMap(kit) {
     vec4 on(float t) { vec3 q = mix(a, b, t); q.y += lift * distance(a.xz, b.xz) * 4. * t * (1. - t); return m * vec4(q, 1.); }
     void main() { float t = float(gl_VertexID / 2) / 20., s = float(gl_VertexID % 2) * 2. - 1.; vec4 p = on(t), q = on(min(1., t + .02)), r = on(max(0., t - .02));
       vec2 d = (q.xy / max(q.w, .01) - r.xy / max(r.w, .01)) * px; d = length(d) > 0. ? normalize(d) : vec2(1., 0.); float w = lit > .5 ? 1.3 : .6;
-      p.xy += vec2(-d.y, d.x) * s * w * 2. / px * p.w; gl_Position = p; col = lit > 1.5 ? vec4(1., .62, .39, .95) : lit > .5 ? vec4(1., 1., 1., .95) : vec4(.62, .78, .72, faint); }`;
+      p.xy += vec2(-d.y, d.x) * s * w * 2. / px * p.w; gl_Position = lit > 2.5 ? vec4(2., 2., 2., 1.) : p; col = lit > 1.5 ? vec4(1., .62, .39, .95) : lit > .5 ? vec4(1., 1., 1., .95) : vec4(.62, .78, .72, faint); }`;
   function start(canvas) {
     gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" }); if (!gl) return false;
     const made = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s)); return s; };
@@ -115,21 +117,23 @@ function makeMap(kit) {
     const sides = [], face = (a, b, c, d, m) => { for (const v of [a, b, c, a, c, d]) sides.push(...v, ...m); };
     face([-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1], [0, 1, 0]); face([-1, 0, 1], [1, 0, 1], [1, 1, 1], [-1, 1, 1], [0, 0, 1]); face([1, 0, -1], [-1, 0, -1], [-1, 1, -1], [1, 1, -1], [0, 0, -1]); face([1, 0, 1], [1, 0, -1], [1, 1, -1], [1, 1, 1], [1, 0, 0]); face([-1, 0, -1], [-1, 0, 1], [-1, 1, 1], [-1, 1, -1], [-1, 0, 0]);
     const F = gl.FLOAT, U = gl.UNSIGNED_BYTE, at = new Float32Array(n * 2), color = new Uint8Array(n * 4); world.all.forEach((p, i) => { at.set([p.x, p.z], i * 2); color.set([...rgb(COLORS[p.result]), p.proved ? 255 : 0], i * 4); });
-    const boxes = vao(); put(new Float32Array(sides), [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 0); put(at, [[2, 2, F, false, 0]], 0, 1); put(color, [[4, 4, U, true, 0]], 0, 1);
+    const boxes = vao(); put(new Float32Array(sides), [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 0); put(at, [[2, 2, F, false, 0]], 0, 1); const tint = put(color, [[4, 4, U, true, 0]], 0, 1, gl.DYNAMIC_DRAW);
     const tall = put(new Float32Array(n), [[3, 1, F, false, 0]], 0, 1, gl.DYNAMIC_DRAW), lit = put(new Uint8Array(n), [[5, 1, U, false, 0]], 0, 1, gl.DYNAMIC_DRAW);
     // the ground of each city, tinted by slice
     const spots = [], tints = []; for (const c of world.cities) for (const s of c.slices) for (let a = s.from; a < s.to - 1e-6;) { const b = Math.min(s.to, a + 0.02), R = c.r + 0.8, t = [...rgb(COLORS[s.result]), 26]; spots.push(c.x, c.z, c.x + Math.sin(a) * R, c.z - Math.cos(a) * R, c.x + Math.sin(b) * R, c.z - Math.cos(b) * R); tints.push(...t, ...t, ...t); a = b; }
     const floor = vao(); put(new Float32Array(spots), [[0, 2, F, false, 0]], 0, 0); put(new Uint8Array(tints), [[1, 4, U, true, 0]], 0, 0);
-    const ends = new Float32Array(world.roads.length * 6), lines = vao(), endsAt = put(ends, [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 1, gl.DYNAMIC_DRAW), glow = put(new Uint8Array(world.roads.length), [[2, 1, U, false, 0]], 0, 1, gl.DYNAMIC_DRAW); gl.bindVertexArray(null);
+    const ends = new Float32Array(world.roads.length * 6), lines = vao(), endsAt = put(ends, [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 1, gl.DYNAMIC_DRAW), glow = put(new Uint8Array(world.roads.length), [[2, 1, U, false, 0]], 0, 1, gl.DYNAMIC_DRAW); const own = new Float32Array(800 * 6), ownLit = new Uint8Array(800), ownLines = vao(), ownAt = put(own, [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 1, gl.DYNAMIC_DRAW), ownGlow = put(ownLit, [[2, 1, U, false, 0]], 0, 1, gl.DYNAMIC_DRAW); let owned = 0; gl.bindVertexArray(null);
     const send = (b, data) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); };
     draw = {
       heights() { send(tall, new Float32Array(world.all.map((p) => p.h))); world.roads.forEach(([a, b], i) => ends.set([a.x, a.h, a.z, b.x, b.h, b.z], i * 6)); send(endsAt, ends); },
-      light() { send(lit, new Uint8Array(world.all.map((p) => p === picked ? 2 : p === over ? 3 : !picked || near.has(p) ? 1 : 0))); send(glow, new Uint8Array(world.roads.map(([a, b]) => a === picked ? 1 : b === picked ? 2 : 0))); },
+      light() { send(lit, new Uint8Array(world.all.map((p) => p.gone ? 4 : p === picked ? 2 : p === over ? 3 : p.undated || only && !only(p) || picked && !near.has(p) ? 0 : 1))); send(glow, new Uint8Array(world.roads.map(([a, b]) => a.gone || b.gone ? 3 : a === picked ? 1 : b === picked ? 2 : 0))); },
+      colors() { world.all.forEach((p, i) => color.set([...rgb(p.unchecked ? UNKNOWN : COLORS[p.result]), p.proved && !p.unchecked ? 255 : 0], i * 4)); send(tint, color); },
+      lines(some) { owned = Math.min(800, some.length); for (let i = 0; i < owned; i++) { const [a, b, k] = some[i]; own.set([a.x, a.h, a.z, b.x, b.h, b.z], i * 6); ownLit[i] = k; } send(ownAt, own); send(ownGlow, ownLit); },
       frame() {
         gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0.027, 0.035, 0.039, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.useProgram(flat.p); gl.uniformMatrix4fv(flat.u("m"), false, P.m); gl.bindVertexArray(floor); gl.drawArrays(gl.TRIANGLES, 0, spots.length / 2);
         gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.useProgram(box.p); gl.uniformMatrix4fv(box.u("m"), false, P.m); gl.uniform1f(box.u("half_"), HALF); gl.uniform1f(box.u("dim"), view === "walk" ? 0.5 : 0.2); gl.uniform1f(box.u("step_"), STEP[height]); gl.uniform3fv(box.u("eye"), P.e); gl.uniform1f(box.u("fog"), 0.35 / (P.dist + 14) * clamp((cam.fov - 0.1) / 0.4, 0, 1)); gl.bindVertexArray(boxes); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, n);
-        if (world.roads.length && (roadsOn || picked)) { gl.disable(gl.CULL_FACE); gl.depthMask(false); if (cam.fov < 0.3) gl.disable(gl.DEPTH_TEST); gl.useProgram(road.p); gl.uniformMatrix4fv(road.u("m"), false, P.m); gl.uniform2f(road.u("px"), canvas.width, canvas.height); gl.uniform1f(road.u("lift"), 0.16); gl.uniform1f(road.u("faint"), !roadsOn ? 0 : picked ? 0.03 : view === "walk" ? 0.12 : 0.17 * clamp(H / cam.span / 14, 0.12, 1) * (height === "used" ? 0.35 : 1)); gl.bindVertexArray(lines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, world.roads.length); gl.depthMask(true); }
+        if ((world.roads.length || owned) && (roadsOn || picked)) { gl.disable(gl.CULL_FACE); gl.depthMask(false); if (cam.fov < 0.3) gl.disable(gl.DEPTH_TEST); gl.useProgram(road.p); gl.uniformMatrix4fv(road.u("m"), false, P.m); gl.uniform2f(road.u("px"), canvas.width, canvas.height); gl.uniform1f(road.u("lift"), 0.16); gl.uniform1f(road.u("faint"), !roadsOn ? 0 : picked ? 0.03 : view === "walk" ? 0.12 : 0.17 * clamp(H / cam.span / 14, 0.12, 1) * (height === "used" ? 0.35 : 1)); gl.bindVertexArray(lines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, world.roads.length); if (owned) { gl.bindVertexArray(ownLines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, owned); } gl.depthMask(true); }
         gl.bindVertexArray(null);
       },
     };
@@ -141,8 +145,9 @@ function makeMap(kit) {
   function names(ctx, dpr) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.textAlign = "center"; ctx.textBaseline = "middle"; const taken = [], ui = root.keepOut(), clear = (b) => ![...taken, ...ui].some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
     const say = (text, x, y, size, color, force, side = 0) => { ctx.font = `${size}px "Cascadia Code", Consolas, ui-monospace, monospace`; const w = ctx.measureText(text).width / 2 + 5; x += side * w; if (side) x = clamp(x, w + 2, Math.max(w + 2, W - w - 2)); const b = [x - w, y - size * 0.8, x + w, y + size * 0.8]; if (b[2] < 0 || b[0] > W || b[3] < 0 || b[1] > H || !force && !clear(b)) return false; taken.push(b); ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(7,9,10,.88)"; ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); return true; };
+    time.draw(ctx, W, H, project);
     const walk = view === "walk", tag = (p, color, force) => { const y = walk ? Math.min(p.h, 1) : p.h, q = project(wall(p), y, p.z); return q && say(p.name.length > 34 ? p.name.slice(0, 33) + "…" : p.name, q[0], q[1] - (walk ? 0 : 11), force ? 14 : walk ? clamp(q[2] * 0.09, 10, 22) : 12, color, force); };
-    if (picked) { tag(picked, "#fff", true); let k = 0; for (const [some, color] of [[picked.uses, USES], [picked.used, USED]]) for (const p of some) if (k < 40 && tag(p, color)) k++; }
+    if (picked && !picked.gone) { tag(picked, "#fff", true); let k = 0; for (const [some, color] of [[picked.uses, USES], [picked.used, USED]]) for (const p of some) if (k < 40 && !p.gone && tag(p, color)) k++; }
     if (over && over !== picked) tag(over, "#fff", true);
     const order = height === "used" && !walk ? world.byUse : world.byRank;
     const { e, f } = P, K = P.k * H / 2, close = (p) => { const w = (p.x - e[0]) * f[0] + (p.h - e[1]) * f[1] + (p.z - e[2]) * f[2], s = K / w; return w > 0.05 && (walk ? w < 15 : s > 15 || (order === world.byUse ? p.used.length > 19 : p.i < 14) && s > (p.city.n > 5000 ? 2.6 : 5)); };
@@ -156,7 +161,7 @@ function makeMap(kit) {
     }
     let shown = 0; const most = W < 600 ? 16 : 44;
     for (const p of order) {
-      if (shown >= most) break; if (picked && !near.has(p) && !walk || !close(p)) continue;
+      if (shown >= most) break; if (p.gone || only && !only(p) || picked && !near.has(p) && !walk || !close(p)) continue;
       const q = project(p.x, p.h, p.z); if (!q || q[0] < 0 || q[0] > W || q[1] < -200 || q[1] > H + 200) continue;
       if (walk && hidden(p, Math.min(p.h, 1))) continue;
       if (tag(p, "#c9d4cc")) shown++;
@@ -201,19 +206,37 @@ function makeMap(kit) {
   }
   function visit(p, quick) { if (view === "walk") return go(front(p), quick); const kin = [...p.uses, ...p.used].slice(0, 60), r = Math.max(6, ...kin.map((q) => Math.hypot(q.x - p.x, q.z - p.z))); const span = clamp(r * (view === "fly" ? 1.7 : 2.2), 16, 90), low = W > 760 ? 0 : span * 0.13, yaw = view === "fly" ? cam.yaw : 0; go({ x: p.x - Math.sin(yaw) * low, z: p.z + Math.cos(yaw) * low, span }, quick); }
 
+  // ---------- through time (time.js) ----------
+  const byName = new Map();
+  const time = makeTime(kit, {
+    world: () => world, focus: () => focus, again, card, light: () => draw && draw.light(), here: () => picked ? mapOf(picked) : "#/map", open: (p) => open(p),
+    find(lang, name) { if (!byName.size) for (const p of world.all) byName.set(p.city.lang + "/" + p.name, p); return byName.get(lang + "/" + name); },
+    recolor() { if (draw) { draw.colors(); draw.light(); } },
+    lines(p, uses, used) { if (p !== picked || !draw) return; near = new Set([p, ...p.uses, ...p.used, ...uses, ...used]); draw.lines([...uses.map((q) => [p, q, 1]), ...used.map((q) => [q, p, 2])].filter(([a, b]) => !a.gone && !b.gone)); draw.light(); again(); },
+  });
+
   // ---------- the page ----------
-  function choose(p, to = true) { picked = p; near = new Set(p ? [p, ...p.uses, ...p.used] : []); if (draw) draw.light(); card(); if (p && to) visit(p); again(); }
-  const open = (p) => { const to = p ? mapOf(p) : "#/map"; if (location.hash === to) choose(p); else location.hash = to; };
+  function choose(p, to = true) { if (draw) draw.lines([]); picked = p; near = new Set(p ? [p, ...p.uses, ...p.used] : []); if (draw) draw.light(); card(); if (p && to) visit(p); again(); }
+  // one building after another: the flagged ones, or the outer tenth of each city
+  let rim = false; const EDGE = 0.9, onEdge = (p) => Math.hypot(p.x - p.city.x, p.z - p.city.z) >= p.city.r * EDGE;
+  const line = () => world.byRank.filter((p) => !p.gone && (!focus || p.city.lang === focus) && (!only || only(p)) && (!rim || onEdge(p))).sort((a, b) => world.cities.indexOf(a.city) - world.cities.indexOf(b.city) || (Math.atan2(a.x - a.city.x, a.city.z - a.z) + TAU) % TAU - (Math.atan2(b.x - b.city.x, b.city.z - b.z) + TAU) % TAU);
+  function next(by) { const some = line(); if (!some.length) return; const i = some.indexOf(picked); open(some[i < 0 ? 0 : (i + by + some.length) % some.length]); }
+  function stepper(box, p) {
+    if (!only && !rim) return; const some = line(), i = some.indexOf(p), row = el("p", "stepper"), b = (t, by, says_) => { const x = el("button", null, t); x.type = "button"; x.setAttribute("aria-label", says_); x.addEventListener("click", () => next(by)); return x; }, off = el("button", null, "Stop"); off.type = "button";
+    off.addEventListener("click", () => { rim = false; only = null; for (const x of root.bar.querySelectorAll(".road")) if (x.textContent === "Flagged only") { x.classList.remove("on"); x.setAttribute("aria-pressed", "false"); } draw.light(); card(); again(); });
+    row.append(b("‹", -1, "The one before"), b("›", 1, "The next one"), off, el("span", "small", `${only ? "flagged" : ""}${only && rim ? ", " : ""}${rim ? "outskirts" : ""}${i < 0 ? "" : ` ${num(i + 1)} of ${num(some.length)}`}`)); box.append(row);
+  }
+  const open = (p) => { const to = (p ? mapOf(p) : "#/map") + time.query(); if (location.hash === to) choose(p); else location.hash = to; };
   function card() {
     const box = root.card, p = picked, key = (c) => { const i = el("i", "swatch"); i.style.background = c; return i; }, name = (q, n) => { const li = el("li"), b = el("button", null, q.name); b.type = "button"; b.addEventListener("click", () => open(q)); li.append(b); if (n) li.append(el("span", null, n)); return li; };
-    root.classList.toggle("picked", !!p); box.replaceChildren();
+    root.classList.toggle("picked", !!p); box.replaceChildren(); if (!p && time.card(box, null)) { root.classList.add("picked"); box.hidden = false; box.scrollTop = 0; return; }
     if (p) {
       const shut = el("button", "shut", "×"); shut.type = "button"; shut.setAttribute("aria-label", "Close"); shut.addEventListener("click", () => open(null));
-      const res = el("p", "res " + p.result, says(p.city.lang, p.result)), page = link(pageOf(p), "Open its page"); page.className = "go"; box.append(shut, el("h2", null, p.name), res);
+      const res = el("p", "res " + p.result, says(p.city.lang, p.result)), page = link(pageOf(p), "Open its page"); page.className = "go"; stepper(box, p); box.append(shut, el("h2", null, p.name), res);
       if (p.proved) box.append(el("p", "small", `${p.city.lang === "python" ? "Quixote" : "Hail"} proved that this version can't reach outside itself on its own.`));
       box.append(el("p", "small", [`${human(p.downloads)} downloads${p.city.lang === "rust" ? "" : " a month"}`, p.lines == null ? "" : `${num(p.lines)} line${p.lines === 1 ? "" : "s"}`].filter(Boolean).join(" · ")), page);
-      if (p.city.lang === "rust") box.append(el("p", "small", "We haven't collected which crates use each other yet."));
-      else for (const [some, color, title, none] of [[p.uses, USES, "It uses", p.more ? "" : "It uses no other package."], [p.used, USED, "Used by", "None of the packages here use it."]]) {
+      if (time.on) time.card(box, p); if (p.city.lang === "rust") { if (!time.on) box.append(el("p", "small", "We haven't collected which crates use each other yet.")); }
+      else if (!time.says()) for (const [some, color, title, none] of [[p.uses, USES, "It uses", p.more ? "" : "It uses no other package."], [p.used, USED, "Used by", "None of the packages here use it."]]) {
         if (some.length) { const h = el("h3"), ul = el("ul"); h.append(key(color), `${title} ${num(some.length)}`); const all = [...some].sort((a, b) => b.used.length - a.used.length || a.i - b.i); ul.append(...all.slice(0, 40).map((q) => name(q))); if (all.length > 40) ul.append(el("li", "small", `and ${num(all.length - 40)} more`)); box.append(h, ul); } else if (none) box.append(el("p", "small", none));
         if (some === p.uses && p.more) box.append(el("p", "small", `It ${some.length ? "also " : ""}uses ${num(p.more)} that we haven't read yet.`));
       }
@@ -230,20 +253,22 @@ function makeMap(kit) {
     views.setAttribute("role", "group"); views.setAttribute("aria-label", "View"); for (const [k, t] of [["map", "2D"], ["fly", "3D"], ["walk", "Walk"]]) press(views, t, () => see(k), { v: k });
     cities.setAttribute("role", "group"); cities.setAttribute("aria-label", "City"); for (const [k, t] of [["", "All"], ...CITIES]) press(cities, t, () => toCity(k), { c: k });
     const pick = el("select"), roads = el("button", "road on", "Links"); pick.setAttribute("aria-label", "What height shows"); for (const [k, t] of [["lines", "Height: lines of code"], ["used", "Height: how many use it"]]) { const o = el("option", null, t); o.value = k; pick.append(o); } pick.addEventListener("change", () => { height = pick.value; raise(); root.legend(); again(); });
+    const flags = el("button", "road", "Flagged only"), edge = el("button", "road", "Outskirts"); flags.type = edge.type = "button"; flags.setAttribute("aria-pressed", "false"); edge.title = "The least downloaded packages, at the edge of each city. That says nothing about risk.";
+    flags.addEventListener("click", () => { only = only ? null : (p) => p.result === "flagged"; flags.classList.toggle("on", !!only); flags.setAttribute("aria-pressed", !!only); draw.light(); again(); if (only) next(1); }); edge.addEventListener("click", () => { rim = true; next(1); });
     roads.type = "button"; roads.setAttribute("aria-pressed", "true"); roads.addEventListener("click", () => { roadsOn = !roadsOn; roads.classList.toggle("on", roadsOn); roads.setAttribute("aria-pressed", roadsOn); again(); });
-    bar.append(views, cities, pick, roads); found.hidden = true; root.card = el("aside", "a-card"); root.card.setAttribute("aria-live", "polite"); const inKey = el("div"); key.append(el("summary", null, "How to read it"), inKey); key.open = innerWidth > 900;
+    bar.append(views, cities, pick, roads, flags, edge); found.hidden = true; root.card = el("aside", "a-card"); root.card.setAttribute("aria-live", "polite"); const inKey = el("div"); key.append(el("summary", null, "How to read it"), inKey); key.open = innerWidth > 900;
     press(zoom, "+", () => zoomBy(0.6)).setAttribute("aria-label", "Zoom in"); press(zoom, "−", () => zoomBy(1.7)).setAttribute("aria-label", "Zoom out");
     for (const [k, t, says_] of [["w", "↑", "Walk forward"], ["q", "↺", "Turn left"], ["s", "↓", "Walk back"], ["e", "↻", "Turn right"]]) { const b = press(pad, t, () => {}); b.setAttribute("aria-label", says_); b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); held.add(k); again(); }); for (const off of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(off, () => held.delete(k)); b.addEventListener("contextmenu", (e) => e.preventDefault()); }
-    root.append(canvas, sheet, bar, found, root.card, key, zoom, pad, tip); Object.assign(root, { key, canvas, views, cities, found, ctx: sheet.getContext("2d"), dpr: 1 });
+    root.append(canvas, sheet, bar, found, root.card, key, zoom, pad, tip); Object.assign(root, { bar, key, canvas, views, cities, found, ctx: sheet.getContext("2d"), dpr: 1 });
     root.hint = () => { const t = matchMedia("(pointer: coarse)").matches; tip.textContent = view === "walk" ? (t ? "Drag to look around. Use the arrows to walk." : "Drag to look around. Walk with W A S D or the arrow keys, Shift to run.") : t ? "Drag to move, pinch to zoom" + (view === "fly" ? ", twist to turn." : ".") : "Drag to move, scroll to zoom" + (view === "fly" ? ", right-drag to turn." : "."); };
-    root.legend = () => { const p = (a, b) => { const e = el("p"); e.append(el("b", null, a), " " + b); return e; }, proved = world.all.some((q) => q.proved); inKey.replaceChildren(p("One building", "is one package, and its color is its result."), p("Nearer the middle", "means more downloads."), height === "lines" ? p("Taller in 3D", "means more lines of code. Each band up a wall is ten times as many.") : p("Taller in 3D", "means more packages here use it. Each band up a wall is ten packages."), p("A line", "joins two packages when one uses the other. Rust has none yet."), ...(proved ? [p("A white square on a roof", "means Quixote or Hail proved it can't reach outside itself on its own.")] : [])); };
-    root.keepOut = () => { const r = root.getBoundingClientRect(); return [bar, root.card, key, zoom, pad, tip].filter((e) => e.offsetParent).map((e) => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4]; }); };
+    root.legend = () => { const p = (a, b) => { const e = el("p"); e.append(el("b", null, a), " " + b); return e; }, proved = world.all.some((q) => q.proved); inKey.replaceChildren(p("One building", "is one package, and its color is its result."), p("Nearer the middle", "means more downloads."), height === "lines" ? p("Taller in 3D", "means more lines of code. Each band up a wall is ten times as many.") : p("Taller in 3D", "means more packages here use it. Each band up a wall is ten packages."), p("A line", "joins two packages when one uses the other." + (time.on ? " For Rust, choose a crate to see its lines." : " Rust has none yet.")), ...(time.on ? [p("A white outline", "means people had pull requests merged in the repository behind it. Thicker means more people."), p("In an earlier month", "only what was out by then is drawn, and a color shows only if the check was done by then. Places and heights are today's.")] : []), ...(proved ? [p("A white square on a roof", "means Quixote or Hail proved it can't reach outside itself on its own.")] : [])); };
+    root.keepOut = () => { const r = root.getBoundingClientRect(); return [bar, root.card, key, zoom, pad, tip, time.box].filter(Boolean).filter((e) => e.offsetParent).map((e) => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4]; }); };
     new ResizeObserver(() => fit()).observe(root); root.fit = () => { root.dpr = Math.min(2, devicePixelRatio || 1); W = Math.max(1, root.clientWidth); H = Math.max(1, root.clientHeight); for (const c of [canvas, sheet]) { c.width = Math.round(W * root.dpr); c.height = Math.round(H * root.dpr); } };
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); draw = null; }); canvas.addEventListener("webglcontextrestored", () => { start(canvas); again(); });
     hands(canvas);
   }
   function fit() { if (!root.isConnected || !root.clientWidth || !world) return; const was = W / H; root.fit(); root.home = spanFor(world.box[1] - world.box[0] + 16, world.box[3] - world.box[2] + 24); if (!picked && !focus && view !== "walk" && Math.abs(was - W / H) > 0.02 && !root.touched) cam = { ...cam, ...whole() }; again(); }
-  function toCity(k) { focus = k; for (const b of root.cities.children) { b.classList.toggle("on", b.dataset.c === k); b.setAttribute("aria-pressed", b.dataset.c === k); } const c = world.cities.find((x) => x.lang === k); if (picked) { history.pushState(null, "", "#/map"); choose(null); } else card(); if (view === "walk") { if (c) return go(front(c.buildings[0])); return see("fly"), go({ ...VIEWS.fly, y: 0, ...whole() }); } go(whole(c)); }
+  function toCity(k) { focus = k; for (const b of root.cities.children) { b.classList.toggle("on", b.dataset.c === k); b.setAttribute("aria-pressed", b.dataset.c === k); } const c = world.cities.find((x) => x.lang === k); if (picked) { history.pushState(null, "", "#/map" + time.query()); choose(null); } else card(); time.changed(); if (view === "walk") { if (c) return go(front(c.buildings[0])); return see("fly"), go({ ...VIEWS.fly, y: 0, ...whole() }); } go(whole(c)); }
   function zoomBy(k, px = W / 2, py = H / 2) { if (view === "walk") return walkBy(Math.sin(cam.yaw) * (k < 1 ? 1 : -1), -Math.cos(cam.yaw) * (k < 1 ? 1 : -1)), again(); moving = null; root.touched = true; aim(); const a = ground(px, py); cam.span *= k; hold(); aim(); const b = ground(px, py); if (a && b) { cam.x += a[0] - b[0]; cam.z += a[1] - b[1]; } hold(); again(); }
 
   function hands(canvas) {
@@ -283,8 +308,8 @@ function makeMap(kit) {
   }
 
   function land() {
-    const m = wanted.match(/^(rust|python|javascript)\/(.+)$/), c = m && world.cities.find((x) => x.lang === m[1]); let name = m ? m[2] : ""; try { name = name.split("/").map(decodeURIComponent).join("/"); } catch (e) { name = ""; }
-    const p = c && c.buildings.find((b) => b.name === name); if (p !== (picked || undefined)) choose(p || null); document.title = (p ? p.name + " · Map" : "Map") + " · Rattle 5"; again();
+    const [path, query = ""] = wanted.split("?"), m = path.match(/^(rust|python|javascript)\/(.+)$/), c = m && world.cities.find((x) => x.lang === m[1]); let name = m ? m[2] : ""; try { name = name.split("/").map(decodeURIComponent).join("/"); } catch (e) { name = ""; }
+    const p = c && c.buildings.find((b) => b.name === name); if (p !== (picked || undefined)) choose(p || null); time.land(query); document.title = (p ? p.name + " · Map" : "Map") + " · Rattle 5"; again();
   }
   async function show(rest) {
     wanted = rest; if (book.dataset.view !== "map" || !book.contains(root)) { book.dataset.view = "map"; book.replaceChildren(root || el("div", "b-note", "Drawing the map…")); }
@@ -293,7 +318,7 @@ function makeMap(kit) {
     frameUp(); if (book.dataset.view === "map") book.replaceChildren(root);
     let ok = false; try { ok = start(root.canvas); } catch (e) { console.error(e); }
     if (!ok) { world = null; root = null; loading = null; if (book.dataset.view === "map") book.replaceChildren(el("div", "b-note", "Your browser can't draw the map. The Rust, Python and JavaScript tabs have the same packages as tables.")); return; }
-    root.fit(); fit(); cam = { ...cam, ...whole() }; see("map", true); root.legend(); root.cities.children[0].classList.add("on"); card(); if (book.dataset.view === "map") land();
+    root.fit(); fit(); cam = { ...cam, ...whole() }; see("map", true); root.legend(); root.cities.children[0].classList.add("on"); card(); if (book.dataset.view === "map") land(); time.start(root, root.bar, wanted.split("?")[1] || "");
   }
-  return { show, search, stop() { held.clear(); } };
+  return { show, search, stop() { held.clear(); time.stop(); } };
 }

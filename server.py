@@ -9,6 +9,7 @@ Nothing from a scanned repository is written to disk or executed.
 """
 import argparse
 import collections
+import gzip
 import hmac
 import json
 import os
@@ -23,6 +24,8 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from agents import Agents
+from history.db import Past
+from history.site import Answers, Taker, features
 from rattle_stage.precheck import Prechecker
 from reach import sources as packages
 from reach.store import Store
@@ -54,7 +57,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
           "/icon.svg": "image/svg+xml", "/card.jpg": "image/jpeg", "/robots.txt": "text/plain; charset=utf-8"}
 
 
@@ -472,11 +475,11 @@ PROJECT_PACKAGES, PROJECT_BYTES = 4000, 300_000      # the most that one Cargo.l
 LISTS_KEPT = 5  # seconds that the page's lists are reused, however many pages ask for them
 
 
-def make_handler(hub, registry, worker, holders=None, store=None, nightly=None):
+def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, past=None):
     book = worker.book
     store = store or Store(registry)
-    agents, atlas = Agents(book, store, worker), Atlas(book, store)
     holders = holders or Holders(registry, book)
+    agents, atlas = Agents(book, store, worker, past=past.past if past and "receipts" in past.on else None, rounds=holders.rounds), Atlas(book, store)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
     def page_lists():
@@ -510,6 +513,21 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None):
             if cookie is not None:                  # scripts can't read it, and other sites' pages can't make a browser send it
                 self.send_header("Set-Cookie", f"r5holder={cookie}; Path=/api/; HttpOnly; SameSite=Strict; Max-Age={STAY if cookie else 0}"
                                                + ("; Secure" if worker.public else ""))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def past(self, path, query):
+            """The dated record: history/site.py. Large answers are compressed, and one about a fixed copy of the record can be kept by the browser."""
+            got = past.get(path, urllib.parse.parse_qs(query[:2000], keep_blank_values=True)) if past else None
+            if not got:
+                return self._send(404, {"error": "not found"})
+            status, body, keep = got
+            data = json.dumps(body, separators=(",", ":")).encode()
+            small = len(data) > 2000 and "gzip" in self.headers.get("Accept-Encoding", "")
+            data = gzip.compress(data, 5) if small else data
+            self.send_response(status)
+            for k, v in (("Content-Type", "application/json"), ("Content-Length", str(len(data))), ("Cache-Control", "public, max-age=3600" if keep and status == 200 else "no-store"), ("Vary", "Accept-Encoding"), *([("Content-Encoding", "gzip")] if small else [])):
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(data)
 
@@ -714,7 +732,9 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None):
             if path in STATIC:
                 return self._send(200, (HERE / "web" / path[1:]).read_bytes(), STATIC[path])
             if path == "/config.json":
-                return self._send(200, {"public": worker.public})
+                return self._send(200, {"public": worker.public, "features": sorted(past.on) if past else []})
+            if path.startswith(("/api/history/", "/api/people/", "/api/proofs/")):
+                return self.past(urllib.parse.unquote(path[:400]), query)
             if path == "/api/map":
                 return self.map()
             if path == "/api/registry":
@@ -834,8 +854,12 @@ def main():
     if args.public:                                      # only the public site shares its list with the job on GitHub and takes in what comes back
         nightly = Nightly(registry, worker.book, store, holders, worker, COMPILER["commit"])
         nightly.start()
+    record = Past(pathlib.Path(args.db).parent / "history", os.environ.get("RATTLE5_LEFT_OUT"))
+    past = Answers(record, features(os.environ.get("RATTLE5_FEATURES")), worker.book, store)
+    if args.public:
+        Taker(record, worker.log).start()
     ThreadingHTTPServer.request_queue_size = 128         # the usual 5 is fewer than one page asks for at once, and the rest could be refused
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders, store, nightly))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(hub, registry, worker, holders, store, nightly, past))
     server.daemon_threads = True
     print(f"terminal at http://127.0.0.1:{args.port}", flush=True)
     try:

@@ -58,6 +58,26 @@ TOOLS = [
                      "required": ["language"], "additionalProperties": False}, "annotations": READS},
 ]
 
+# these answer from the dated record (history/) and the public record of the holders' rounds, and are there only when that part of the site is on
+DATED = [
+    {"name": "package_history", "title": "A package's versions and checks",
+     "description": "When each version of a package came out, and what our checks said about exactly that version, with a number for each receipt. Give a month to see which version was the newest then.",
+     "inputSchema": {"type": "object", "properties": {"language": LANGUAGE, "name": NAME, "month": {"type": "string", "maxLength": 7, "description": "Like 2025-12. Leave it out for now"}}, "required": ["language", "name"], "additionalProperties": False}, "annotations": READS},
+    {"name": "read_receipt", "title": "Read a receipt",
+     "description": "One recorded answer: which package and version, what checked it, when, the file's hash, and where the public copy is.",
+     "inputSchema": {"type": "object", "properties": {"receipt": {"type": "string", "minLength": 16, "maxLength": 16}}, "required": ["receipt"], "additionalProperties": False}, "annotations": READS},
+    {"name": "project_coverage", "title": "How much of a project is checked",
+     "description": f"Counts how many of up to {MOST_PACKAGES} packages have a passing check at exactly the version given. Unknown ones stay in the total.",
+     "inputSchema": {"type": "object", "properties": {"language": LANGUAGE, "packages": {"type": "array", "minItems": 1, "maxItems": MOST_PACKAGES, "items": {"type": "object", "properties": {"name": NAME, "version": {"type": "string", "maxLength": 100}}, "required": ["name", "version"], "additionalProperties": False}}},
+                     "required": ["language", "packages"], "additionalProperties": False}, "annotations": READS},
+    {"name": "vote_rounds", "title": "What holders picked",
+     "description": "The public record of the votes on which Rust packages are checked first: the latest rounds that were counted, their picks at the version voted on, and what became of each. Votes never change a result.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}, "annotations": READS},
+    {"name": "map_totals", "title": "Totals of the map at a moment",
+     "description": "For one month: how many repositories we've read, and how many accounts had pull requests merged in them in the year before. Totals only, no names.",
+     "inputSchema": {"type": "object", "properties": {"month": {"type": "string", "maxLength": 7, "description": "Like 2025-12. Leave it out for now"}}, "additionalProperties": False}, "annotations": READS},
+]
+
 
 class Problem(Exception):
     """An error in the protocol: a JSON-RPC code, an HTTP status and words."""
@@ -77,8 +97,9 @@ def tidy(text):
 
 
 class Agents:
-    def __init__(self, book, store, worker, site="https://rattlefive.com"):
-        self.book, self.store, self.worker, self.site = book, store, worker, site
+    def __init__(self, book, store, worker, site="https://rattlefive.com", past=None, rounds=None):
+        self.book, self.store, self.worker, self.site, self.past, self.rounds = book, store, worker, site, past, rounds
+        self.tools = TOOLS + (DATED if past else [])
 
     # ---- the tools ----
     def rust(self, name):
@@ -157,9 +178,42 @@ class Agents:
         return {"language": language, "total": found["total"],
                 "packages": [{"name": tidy(r["name"]), "version": tidy(r["version"]), "result": r["result"], "downloads": r["downloads"], **({"reaches": r["reach"]} if r.get("reach") else {})} for r in found["rows"][:30]]}
 
+    # ---- the dated record ----
+    def dated(self, act, *args, **more):
+        from history.db import Unknown
+        try:
+            return act(*args, **more)
+        except Unknown as e:
+            raise Refused(str(e)) from None
+
+    def package_history(self, _visitor, language, name, month=""):
+        d = self.dated(self.past.package, language, name, month)
+        rows = [{"version": tidy(r["version"]), "published": time.strftime("%Y-%m-%d", time.gmtime(r["at"])) if r.get("at") else None, "checks": [{"receipt": c["id"], "by": c["kind"], "answer": c["answer"], "on": time.strftime("%Y-%m-%d", time.gmtime(c["at"]))} for c in r["checks"]]} for r in [*d["undated"], *d["releases"]]]
+        rows.sort(key=lambda r: not r["checks"])
+        return {"language": language, "name": tidy(name), "newest_then": d["version_then"] and tidy(d["version_then"]), "month": d["month"], "versions": rows[:60], "versions_in_all": len(rows) + d["more"], "means": "A check is only about the version it names. Versions without one are unknown, which isn't a finding against them."}
+
+    def read_receipt(self, _visitor, receipt):
+        d = self.dated(self.past.proof, receipt)
+        return {**{k: d[k] for k in ("id", "language", "kind", "answer", "sha256")}, "name": tidy(d["name"]), "version": tidy(d["version"]), "on": time.strftime("%Y-%m-%d", time.gmtime(d["at"])),
+                "public_copy": "https://github.com/RattleFive-Dev/RattleFive/blob/main/" + d["file"], "page": f"{self.site}/#/receipt/{d['id']}"}
+
+    def project_coverage(self, _visitor, language, packages):
+        import coverage
+        m = coverage.measure(language, sorted({(p["name"], p["version"]) for p in packages}), 0, self.dated(self.past.index))
+        return {**{k: v for k, v in m.items() if k not in ("left_out", "unchecked")}, "unchecked": [tidy(x.replace(" ", "@")) for x in m["unchecked"]], "means": "Checked is about exact versions. It doesn't mean that the project is safe."}
+
+    def vote_rounds(self, _visitor):
+        now = self.rounds.now()
+        return {"open_round": now["round"], "ends": now["closes_at"] and time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(now["closes_at"])), "counted": [
+            {"round": r["round"], "votes": r["votes"], "note": r["reason"], "picks": [{"name": tidy(p["name"]), "version": tidy(p["version"]), "votes": p["votes"], "outcome": p["state"]} for p in r["picks"]]} for r in self.rounds.past(1, 10)["rounds"]]}
+
+    def map_totals(self, _visitor, month=""):
+        f = self.dated(self.past.frame, month=month)
+        return self.past.about(f)
+
     def call(self, visitor, params):
         name, args = params.get("name"), params.get("arguments", {})
-        tool = next((t for t in TOOLS if t["name"] == name), None)
+        tool = next((t for t in self.tools if t["name"] == name), None)
         if not tool:
             raise Problem(-32602, "Unknown tool")
         why = wrong(tool["inputSchema"], args)
@@ -212,7 +266,7 @@ class Agents:
         if method == "server/discover":
             return {**stamp, "supportedVersions": [*MODERN, *LEGACY], "capabilities": {"tools": {}}, "instructions": INSTRUCTIONS, "ttlMs": 3_600_000, "cacheScope": "public"}
         if method == "tools/list":
-            return {**stamp, "tools": TOOLS, "ttlMs": 3_600_000, "cacheScope": "public"}
+            return {**stamp, "tools": self.tools, "ttlMs": 3_600_000, "cacheScope": "public"}
         if method == "tools/call":
             return {**stamp, **self.call(visitor, params)}
         raise Problem(-32601, "Method not found", 404)
@@ -224,7 +278,7 @@ class Agents:
         if method == "ping":
             return {}
         if method == "tools/list":
-            return {"tools": TOOLS}
+            return {"tools": self.tools}
         if method == "tools/call":
             return self.call(visitor, params)
         raise Problem(-32601, "Method not found")
