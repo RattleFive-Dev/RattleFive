@@ -3,3 +3,5 @@ data/
 *.db
 *.db-*
 .env
+world/node_modules/
+world/package-lock.json

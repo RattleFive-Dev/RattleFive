@@ -10,6 +10,7 @@ Nothing from a scanned repository is written to disk or executed.
 import argparse
 import collections
 import gzip
+import hashlib
 import hmac
 import json
 import os
@@ -57,8 +58,26 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
+          "/lock.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/world.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
           "/icon.svg": "image/svg+xml", "/card.jpg": "image/jpeg", "/robots.txt": "text/plain; charset=utf-8"}
+
+
+class World:
+    """web/world.js as it is, compressed, and the tag that names this copy. Read once, and again if the file changes."""
+
+    def __init__(self):
+        self.seen, self.kept = None, None
+
+    def get(self):
+        file = HERE / "web" / "world.js"
+        seen = file.stat().st_mtime_ns
+        if seen != self.seen:
+            data = file.read_bytes()
+            self.kept, self.seen = (data, gzip.compress(data, 9), 'W/"' + hashlib.sha256(data).hexdigest()[:20] + '"'), seen
+        return self.kept
+
+
+WORLD = World()
 
 
 class Hub:
@@ -516,6 +535,18 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             self.end_headers()
             self.wfile.write(data)
 
+        def world(self):
+            """The 3D map's code: large, so it goes out compressed, and a browser that has this copy already isn't sent it again."""
+            data, packed, tag = WORLD.get()
+            same, small = self.headers.get("If-None-Match") == tag, "gzip" in self.headers.get("Accept-Encoding", "")
+            data = b"" if same else packed if small else data
+            self.send_response(304 if same else 200)
+            for k, v in (("Content-Type", STATIC["/world.js"]), ("ETag", tag), ("Cache-Control", "no-cache"), ("Vary", "Accept-Encoding"),
+                         *([] if same else [("Content-Length", str(len(data)))]), *([("Content-Encoding", "gzip")] if small and not same else [])):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
         def past(self, path, query):
             """The dated record: history/site.py. Large answers are compressed, and one about a fixed copy of the record can be kept by the browser."""
             got = past.get(path, urllib.parse.parse_qs(query[:2000], keep_blank_values=True)) if past else None
@@ -729,6 +760,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
                 return self.end_headers()
             if path in ("/", "/index.html"):
                 return self._send(200, (HERE / "web" / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if path == "/world.js":
+                return self.world()
             if path in STATIC:
                 return self._send(200, (HERE / "web" / path[1:]).read_bytes(), STATIC[path])
             if path == "/config.json":

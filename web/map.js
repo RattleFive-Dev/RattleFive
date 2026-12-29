@@ -1,6 +1,8 @@
 // The map: one building for each package that we've read, in a city for each language, and lines between the ones that use each other.
 //   #/map   #/map/python/NAME   #/map/javascript/NAME   #/map/rust/NAME
-// One scene and one camera. The flat map looks straight down through a very long lens, 3D tilts it, and walking puts the camera in the street.
+// One camera. The flat map looks straight down through a very long lens, 3D tilts it, and walking puts the camera in the street.
+// The flat map is drawn here. 3D and Walk are drawn by world.js, which is fetched the first time someone opens either; until it's there, or where
+// it can't run, they're drawn here too, more plainly.
 function makeMap(kit) {
   const { el, link, num, human, trouble, label, packages } = kit;
   const CITIES = [["rust", "Rust"], ["python", "Python"], ["javascript", "JavaScript"]], TITLE = Object.fromEntries(CITIES);
@@ -12,6 +14,7 @@ function makeMap(kit) {
   const book = document.getElementById("book"), calm = matchMedia("(prefers-reduced-motion: reduce)");
   const TAU = Math.PI * 2, HALF = 0.36, LANE = 3.6, BLOCK = 11.6, clamp = (v, a, b) => Math.min(b, Math.max(a, v)), mix = (a, b, t) => a + (b - a) * t;
   let root = null, world = null, loading = null, wanted = "", gl = null, draw = null;
+  let deep = null, walker = null, engine = null, fetched = null;      // world.js, once it is here
 
   // ---------- where everything stands ----------
   // Lots come in rows of two with a street on each side, so that every building has a front door. The lots nearest the middle are taken,
@@ -55,7 +58,7 @@ function makeMap(kit) {
     const f = [sy * cp, -sp, -cy * cp], r = [cy, 0, sy], u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
     const e = [cam.x - f[0] * dist, cam.y - f[1] * dist, cam.z - f[2] * dist], k = 1 / Math.tan(fov / 2), a = W / H, n = Math.max(0.03, dist * 0.004, dist - 420), far = dist + 900, dot = (v) => v[0] * e[0] + v[1] * e[1] + v[2] * e[2];
     const A = (far + n) / (n - far), B = 2 * far * n / (n - far);
-    P = { f, r, u, e, k, a, dist, m: new Float32Array([r[0] * k / a, u[0] * k, -f[0] * A, f[0], r[1] * k / a, u[1] * k, -f[1] * A, f[1], r[2] * k / a, u[2] * k, -f[2] * A, f[2], -dot(r) * k / a, -dot(u) * k, dot(f) * A + B, -dot(f)]) };
+    P = { f, r, u, e, k, a, dist, fov, near: n, far, m: new Float32Array([r[0] * k / a, u[0] * k, -f[0] * A, f[0], r[1] * k / a, u[1] * k, -f[1] * A, f[1], r[2] * k / a, u[2] * k, -f[2] * A, f[2], -dot(r) * k / a, -dot(u) * k, dot(f) * A + B, -dot(f)]) };
   }
   // where a point lands on the screen: [x, y, pixels for one unit at that distance]
   function project(x, y, z) {
@@ -82,10 +85,17 @@ function makeMap(kit) {
       return i < 2 && j < 10 ? c.lots.get((bx * 2 + i) + "," + (bz * 10 + j)) : undefined;
     }
   }
-  const inside = (x, z, room = 0.08) => { for (const [a, b] of [[0, 0], [room, 0], [-room, 0], [0, room], [0, -room]]) { const p = lotAt(x + a, z + b); if (p && Math.abs(x + a - p.x) < HALF && Math.abs(z + b - p.z) < HALF) return true; } return false; };
+  function around(x, z, r) {
+    const some = []; for (const c of world.cities) {
+      const px = x - c.x, pz = z - c.z; if (Math.hypot(px, pz) > c.r + r + 1) continue;
+      for (let i = Math.floor((px - r) / LANE) * 2; i <= Math.floor((px + r) / LANE) * 2 + 1; i++) for (let j = Math.floor((pz - r) / BLOCK) * 10; j <= Math.floor((pz + r) / BLOCK) * 10 + 9; j++) { const p = c.lots.get(i + "," + j); if (p && Math.abs(p.x - x) <= r && Math.abs(p.z - z) <= r) some.push(p); }
+    }
+    return some;
+  }
+  const inside = (x, z, room = 0.08) => { for (const [a, b] of [[0, 0], [room, 0], [-room, 0], [0, room], [0, -room]]) { const p = lotAt(x + a, z + b); if (p && !p.gone && Math.abs(x + a - p.x) < HALF && Math.abs(z + b - p.z) < HALF) return true; } return false; };
   // a name hangs on the wall that faces the street you're in
   const wall = (p) => { const d = P.e[0] - p.x; return view === "walk" && Math.abs(d) > HALF ? p.x + Math.sign(d) * HALF : p.x; };
-  function hidden(p, y) { const [ex, ey, ez] = P.e, dx = wall(p) - ex, dy = y - ey, dz = p.z - ez, n = Math.ceil(Math.hypot(dx, dz) / 0.22); for (let i = 1; i < n; i++) { const t = i / n, x = ex + dx * t, z = ez + dz * t, q = lotAt(x, z); if (q === p) return false; if (q && Math.abs(x - q.x) < HALF && Math.abs(z - q.z) < HALF && ey + dy * t < q.h) return true; } return false; }
+  function hidden(p, y) { const [ex, ey, ez] = P.e, dx = wall(p) - ex, dy = y - ey, dz = p.z - ez, n = Math.ceil(Math.hypot(dx, dz) / 0.22); for (let i = 1; i < n; i++) { const t = i / n, x = ex + dx * t, z = ez + dz * t, q = lotAt(x, z); if (q === p) return false; if (q && !q.gone && Math.abs(x - q.x) < HALF && Math.abs(z - q.z) < HALF && ey + dy * t < q.h) return true; } return false; }
 
   // ---------- drawing ----------
   const BOX = `#version 300 es
@@ -125,20 +135,39 @@ function makeMap(kit) {
     const ends = new Float32Array(world.roads.length * 6), lines = vao(), endsAt = put(ends, [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 1, gl.DYNAMIC_DRAW), glow = put(new Uint8Array(world.roads.length), [[2, 1, U, false, 0]], 0, 1, gl.DYNAMIC_DRAW); const own = new Float32Array(800 * 6), ownLit = new Uint8Array(800), ownLines = vao(), ownAt = put(own, [[0, 3, F, false, 0], [1, 3, F, false, 12]], 24, 1, gl.DYNAMIC_DRAW), ownGlow = put(ownLit, [[2, 1, U, false, 0]], 0, 1, gl.DYNAMIC_DRAW); let owned = 0; gl.bindVertexArray(null);
     const send = (b, data) => { gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); };
     draw = {
-      heights() { send(tall, new Float32Array(world.all.map((p) => p.h))); world.roads.forEach(([a, b], i) => ends.set([a.x, a.h, a.z, b.x, b.h, b.z], i * 6)); send(endsAt, ends); },
-      light() { send(lit, new Uint8Array(world.all.map((p) => p.gone ? 4 : p === picked ? 2 : p === over ? 3 : p.undated || only && !only(p) || picked && !near.has(p) ? 0 : 1))); send(glow, new Uint8Array(world.roads.map(([a, b]) => a.gone || b.gone ? 3 : a === picked ? 1 : b === picked ? 2 : 0))); },
-      colors() { world.all.forEach((p, i) => color.set([...rgb(p.unchecked ? UNKNOWN : COLORS[p.result]), p.proved && !p.unchecked ? 255 : 0], i * 4)); send(tint, color); },
-      lines(some) { owned = Math.min(800, some.length); for (let i = 0; i < owned; i++) { const [a, b, k] = some[i]; own.set([a.x, a.h, a.z, b.x, b.h, b.z], i * 6); ownLit[i] = k; } send(ownAt, own); send(ownGlow, ownLit); },
+      heights() { send(tall, new Float32Array(world.all.map((p) => p.h))); world.roads.forEach(([a, b], i) => ends.set([a.x, a.h, a.z, b.x, b.h, b.z], i * 6)); send(endsAt, ends); if (deep) deep.heights(world.all, ends); },
+      light() { const on = new Uint8Array(world.all.map((p) => p.gone ? 4 : p === picked ? 2 : p === over ? 3 : p.undated || only && !only(p) || picked && !near.has(p) ? 0 : 1)), links = new Uint8Array(world.roads.map(([a, b]) => a.gone || b.gone ? 3 : a === picked ? 1 : b === picked ? 2 : 0)); send(lit, on); send(glow, links); if (deep) deep.light(on, links); },
+      colors() { world.all.forEach((p, i) => color.set([...rgb(p.unchecked ? UNKNOWN : COLORS[p.result]), p.proved && !p.unchecked ? 255 : 0], i * 4)); send(tint, color); if (deep) deep.colors(color); },
+      lines(some) { owned = Math.min(800, some.length); for (let i = 0; i < owned; i++) { const [a, b, k] = some[i]; own.set([a.x, a.h, a.z, b.x, b.h, b.z], i * 6); ownLit[i] = k; } send(ownAt, own); send(ownGlow, ownLit); if (deep) deep.lines(own, ownLit, owned); },
+      again() { deep.heights(world.all, ends); deep.colors(color); draw.light(); deep.lines(own, ownLit, owned); },
       frame() {
         gl.viewport(0, 0, canvas.width, canvas.height); gl.clearColor(0.027, 0.035, 0.039, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.useProgram(flat.p); gl.uniformMatrix4fv(flat.u("m"), false, P.m); gl.bindVertexArray(floor); gl.drawArrays(gl.TRIANGLES, 0, spots.length / 2);
         gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.useProgram(box.p); gl.uniformMatrix4fv(box.u("m"), false, P.m); gl.uniform1f(box.u("half_"), HALF); gl.uniform1f(box.u("dim"), view === "walk" ? 0.5 : 0.2); gl.uniform1f(box.u("step_"), STEP[height]); gl.uniform3fv(box.u("eye"), P.e); gl.uniform1f(box.u("fog"), 0.35 / (P.dist + 14) * clamp((cam.fov - 0.1) / 0.4, 0, 1)); gl.bindVertexArray(boxes); gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, n);
-        if ((world.roads.length || owned) && (roadsOn || picked)) { gl.disable(gl.CULL_FACE); gl.depthMask(false); if (cam.fov < 0.3) gl.disable(gl.DEPTH_TEST); gl.useProgram(road.p); gl.uniformMatrix4fv(road.u("m"), false, P.m); gl.uniform2f(road.u("px"), canvas.width, canvas.height); gl.uniform1f(road.u("lift"), 0.16); gl.uniform1f(road.u("faint"), !roadsOn ? 0 : picked ? 0.03 : view === "walk" ? 0.12 : 0.17 * clamp(H / cam.span / 14, 0.12, 1) * (height === "used" ? 0.35 : 1)); gl.bindVertexArray(lines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, world.roads.length); if (owned) { gl.bindVertexArray(ownLines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, owned); } gl.depthMask(true); }
+        if ((world.roads.length || owned) && (roadsOn || picked)) { gl.disable(gl.CULL_FACE); gl.depthMask(false); if (cam.fov < 0.3) gl.disable(gl.DEPTH_TEST); gl.useProgram(road.p); gl.uniformMatrix4fv(road.u("m"), false, P.m); gl.uniform2f(road.u("px"), canvas.width, canvas.height); gl.uniform1f(road.u("lift"), 0.16); gl.uniform1f(road.u("faint"), faint()); gl.bindVertexArray(lines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, world.roads.length); if (owned) { gl.bindVertexArray(ownLines); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 42, owned); } gl.depthMask(true); }
         gl.bindVertexArray(null);
       },
     };
     raise(); return true;
   }
+  const faint = () => !roadsOn ? 0 : picked ? 0.03 : view === "walk" ? 0.12 : 0.17 * clamp(H / cam.span / 14, 0.12, 1) * (height === "used" ? 0.35 : 1);
+  // what the screen on a building's wall says
+  function sign(p) {
+    const early = time.says(), unknown = early && p.unchecked, lang = p.city.lang;
+    return { name: p.name, result: unknown ? "not checked by then" : says(lang, p.result), color: unknown ? UNKNOWN : COLORS[p.result],
+             rows: early ? [TITLE[lang]] : [`${human(p.downloads)} downloads${lang === "rust" ? "" : " a month"}`, p.lines == null ? "" : `${num(p.lines)} line${p.lines === 1 ? "" : "s"} of code`, p.used.length ? `used by ${num(p.used.length)} here` : ""].filter(Boolean) };
+  }
+  // 3D and Walk get a drawing of their own
+  function deepen() {
+    if (fetched || !root) return; fetched = import("./world.js").then((m) => {
+      if (!root || !draw) { fetched = null; return; } const canvas = el("canvas", "deep"); canvas.setAttribute("aria-hidden", "true"); root.canvas.after(canvas); engine = m;
+      try {
+        deep = m.createWorld({ canvas, count: world.all.length, roads: world.roads.length, own: 800, half: HALF, lane: LANE, block: BLOCK, around, sign, cities: world.cities.map((c) => ({ x: c.x, z: c.z, r: c.r, slices: c.slices.map((q) => ({ from: q.from, to: q.to, tint: rgb(COLORS[q.result]) })) })), lost: plain });
+        walker = new m.Walker((x, z) => around(x, z, 1.2).filter((p) => !p.gone), HALF); VIEWS.walk.y = m.EYE; if (view === "walk" && !moving) { cam.y = m.EYE; walker.put(cam.x, cam.z); } deep.resize(root.canvas.width, root.canvas.height); draw.again(); again();
+      } catch (e) { console.error(e); plain(); }
+    }).catch((e) => { console.error(e); fetched = null; });
+  }
+  function plain() { const c = root && root.querySelector(".deep"); if (c) c.remove(); deep = walker = null; VIEWS.walk.y = 0.7; if (view === "walk") cam.y = 0.7; again(); }      // back to the plainer drawing
   function raise() { for (const p of world.all) p.h = RISE[height](p); draw.heights(); draw.light(); }
 
   // names, on a sheet of their own above the drawing
@@ -146,7 +175,7 @@ function makeMap(kit) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.textAlign = "center"; ctx.textBaseline = "middle"; const taken = [], ui = root.keepOut(), clear = (b) => ![...taken, ...ui].some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
     const say = (text, x, y, size, color, force, side = 0) => { ctx.font = `${size}px "Cascadia Code", Consolas, ui-monospace, monospace`; const w = ctx.measureText(text).width / 2 + 5; x += side * w; if (side) x = clamp(x, w + 2, Math.max(w + 2, W - w - 2)); const b = [x - w, y - size * 0.8, x + w, y + size * 0.8]; if (b[2] < 0 || b[0] > W || b[3] < 0 || b[1] > H || !force && !clear(b)) return false; taken.push(b); ctx.lineWidth = 4; ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(7,9,10,.88)"; ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y); return true; };
     time.draw(ctx, W, H, project);
-    const walk = view === "walk", tag = (p, color, force) => { const y = walk ? Math.min(p.h, 1) : p.h, q = project(wall(p), y, p.z); return q && say(p.name.length > 34 ? p.name.slice(0, 33) + "…" : p.name, q[0], q[1] - (walk ? 0 : 11), force ? 14 : walk ? clamp(q[2] * 0.09, 10, 22) : 12, color, force); };
+    const walk = view === "walk", tag = (p, color, force) => { if (walk && deep && (deep.signed(p) || p !== picked && p !== over && hidden(p, Math.min(p.h, 1)))) return; const y = walk ? Math.min(p.h, 1) : p.h, q = project(wall(p), y, p.z); return q && say(p.name.length > 34 ? p.name.slice(0, 33) + "…" : p.name, q[0], q[1] - (walk ? 0 : 11), force ? 14 : walk ? clamp(q[2] * 0.09, 10, 22) : 12, color, force); };
     if (picked && !picked.gone) { tag(picked, "#fff", true); let k = 0; for (const [some, color] of [[picked.uses, USES], [picked.used, USED]]) for (const p of some) if (k < 40 && !p.gone && tag(p, color)) k++; }
     if (over && over !== picked) tag(over, "#fff", true);
     const order = height === "used" && !walk ? world.byUse : world.byRank;
@@ -163,7 +192,7 @@ function makeMap(kit) {
     for (const p of order) {
       if (shown >= most) break; if (p.gone || only && !only(p) || picked && !near.has(p) && !walk || !close(p)) continue;
       const q = project(p.x, p.h, p.z); if (!q || q[0] < 0 || q[0] > W || q[1] < -200 || q[1] > H + 200) continue;
-      if (walk && hidden(p, Math.min(p.h, 1))) continue;
+      if (walk && !deep && hidden(p, Math.min(p.h, 1))) continue;
       if (tag(p, "#c9d4cc")) shown++;
     }
   }
@@ -172,9 +201,21 @@ function makeMap(kit) {
   let asked = false; const again = () => { if (!asked && root && root.isConnected) { asked = true; requestAnimationFrame(tick); } }; const held = new Set(); let before = 0;
   function tick(now) {
     asked = false; if (!root.isConnected || !draw) return; const dt = Math.min(0.05, (now - before) / 1000 || 0.016); before = now;
-    if (moving) { const t = clamp((now - (moving.at ??= now)) / moving.ms, 0, 1), s = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2, { a, b } = moving; for (const k of ["x", "z", "yaw", "pitch"]) cam[k] = mix(a[k], b[k], s); cam.y = mix(a.y, b.y, s) + Math.sin(Math.PI * s) * moving.hop; for (const k of ["span", "fov"]) cam[k] = Math.exp(mix(Math.log(a[k]), Math.log(b[k]), s)); if (t === 1) { cam = { ...b }; moving = null; } again(); }
+    if (moving) { const t = clamp((now - (moving.at ??= now)) / moving.ms, 0, 1), s = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2, { a, b } = moving; for (const k of ["x", "z", "yaw", "pitch"]) cam[k] = mix(a[k], b[k], s); cam.y = mix(a.y, b.y, s) + Math.sin(Math.PI * s) * moving.hop; for (const k of ["span", "fov"]) cam[k] = Math.exp(mix(Math.log(a[k]), Math.log(b[k]), s)); if (t === 1) { cam = { ...b }; moving = null; if (walker && view === "walk") walker.put(cam.x, cam.z); } again(); }
+    else if (walker && view === "walk") onFoot(now, dt);
     else if (held.size) { step(dt); again(); }
-    aim(); draw.frame(); names(root.ctx, root.dpr);
+    aim(); const rich = deep && view !== "map"; root.classList.toggle("rich", !!rich);
+    if (rich) deep.frame(P, { view, aspect: W / H, step: STEP[height], faint: faint(), dim: view === "walk" ? 0.5 : 0.2, still: calm.matches, now, tier10 }); else draw.frame();
+    names(root.ctx, root.dpr);
+  }
+  // walking: the engine's walker moves in even steps, bumps into walls, and can jump
+  let tier10 = false, tick10 = 0;
+  function onFoot(now, dt) {
+    const on = (...k) => k.some((x) => held.has(x)); cam.yaw += ((on("e", "arrowright") ? 1 : 0) - (on("q", "arrowleft") ? 1 : 0)) * dt * 1.7;
+    if (Math.hypot(walker.x - cam.x, walker.z - cam.z) > 0.5) { walker.put(cam.x, cam.z); tier10 = true; }
+    const w = walker.advance(now, { ahead: (on("w", "arrowup") ? 1 : 0) - (on("s", "arrowdown") ? 1 : 0), aside: (on("d") ? 1 : 0) - (on("a") ? 1 : 0), run: on("shift"), jump: on(" "), yaw: cam.yaw });
+    tick10 += dt; tier10 = w.tier10 || tick10 > 0.12; if (tier10) tick10 = 0; cam.x = w.x; cam.z = w.z; cam.y = w.y + engine.EYE + (calm.matches ? 0 : Math.sin(walker.stride * 7) * 0.009); const [a, b, c, d] = world.box; if (cam.x < a - 10 || cam.x > b + 10 || cam.z < c - 10 || cam.z > d + 10) { hold(); walker.put(cam.x, cam.z); }
+    if (!calm.matches || held.size || w.moving) again();                  // the street is never quite still
   }
   function step(dt) {
     const on = (...k) => k.some((x) => held.has(x)), turn = (on("e") ? 1 : 0) - (on("q") ? 1 : 0), ahead = (on("w", "arrowup") ? 1 : 0) - (on("s", "arrowdown") ? 1 : 0), aside = (on("d") || on("arrowright") && view !== "walk" ? 1 : 0) - (on("a") || on("arrowleft") && view !== "walk" ? 1 : 0), look = view === "walk" ? (on("arrowright") ? 1 : 0) - (on("arrowleft") ? 1 : 0) : 0;
@@ -187,10 +228,10 @@ function makeMap(kit) {
   function hold() { const [a, b, c, d] = world.box; cam.x = clamp(cam.x, a - 10, b + 10); cam.z = clamp(cam.z, c - 10, d + 10); if (view !== "walk") cam.span = clamp(cam.span, 5, root.home * 1.5); }
   function go(to, quick) {
     const a = { ...cam }, b = { ...cam, ...to }; b.yaw = a.yaw + ((b.yaw - a.yaw + Math.PI) % TAU + TAU) % TAU - Math.PI; const far = Math.hypot(b.x - a.x, b.z - a.z);
-    if (calm.matches || quick) { cam = b; moving = null; } else moving = { a, b, ms: clamp(500 + far * 6, 600, 1700), hop: view === "walk" && a.span < 1 && far > 3 ? Math.min(12, far * 0.22) : 0 }; again();
+    if (calm.matches || quick) { cam = b; moving = null; if (walker && view === "walk") walker.put(cam.x, cam.z); } else moving = { a, b, ms: clamp(500 + far * 6, 600, 1700), hop: view === "walk" && a.span < 1 && far > 3 ? Math.min(12, far * 0.22) : 0 }; again();
   }
   // in front of a building, in the street beside it, facing it
-  function front(p) { const right = ((p.lot % 2) + 2) % 2, x = p.x + (right ? 1.95 : -1.95), z = p.z + 1.9, yaw = Math.atan2(p.x - x, -(p.z - z)); return { x, z, yaw, y: VIEWS.walk.y, pitch: -clamp(Math.atan2(p.h * 0.55 - VIEWS.walk.y, 2.7), 0, W > 760 ? 0.3 : 0.02), span: 0.01, fov: VIEWS.walk.fov }; }
+  function front(p) { const right = ((p.lot % 2) + 2) % 2, x = p.x + (right ? 1.95 : -1.95), z = p.z + 1.9, yaw = Math.atan2(p.x - x, -(p.z - z)); return { x, z, yaw, y: VIEWS.walk.y, pitch: -clamp(Math.atan2((deep ? Math.min(p.h * 0.55, 1.05) : p.h * 0.55) - VIEWS.walk.y, 2.7), 0, W > 760 ? 0.3 : 0.02), span: 0.01, fov: VIEWS.walk.fov }; }
   const nearest = () => { let best = null, d = Infinity; for (const p of world.all) { const k = (p.x - cam.x) ** 2 + (p.z - cam.z) ** 2; if (k < d) { d = k; best = p; } } return best; };
   function spanFor(w, h) { const pad = W > 900 ? 0.78 : 0.9; return Math.max(h / 0.82, w / (W / H) / pad); }
   function whole(c) {                         // all of it, or one city
@@ -198,8 +239,8 @@ function makeMap(kit) {
     return { x: (x0 + x1) / 2 + (W > 900 ? span * W / H * 0.09 : 0), z: (z0 + z1) / 2 - span * 0.035, span: span * (view === "fly" && !c ? 1.12 : 1) };
   }
   function see(next, quick) {
-    const from = view; view = next; held.clear(); for (const b of root.views.children) { b.classList.toggle("on", b.dataset.v === next); b.setAttribute("aria-pressed", b.dataset.v === next); } root.dataset.view = next; root.hint();
-    const p = picked || nearest(), city = world.cities.find((c) => c.lang === focus); if (next === "walk") root.key.open = false;
+    const from = view; view = next; held.clear(); if (next !== "map") deepen(); for (const b of root.views.children) { b.classList.toggle("on", b.dataset.v === next); b.setAttribute("aria-pressed", b.dataset.v === next); } root.dataset.view = next; root.hint();
+    if (moving && next === "walk") cam = { ...moving.b }; const p = picked || nearest(), city = world.cities.find((c) => c.lang === focus); if (next === "walk") root.key.open = false;
     if (!picked && next !== "walk" && (!root.touched || focus)) return go({ ...VIEWS[next], y: 0, yaw: next === "map" ? 0 : 0.35, ...whole(city) }, quick);
     if (next === "walk") go(front(p), quick);
     else go({ ...VIEWS[next], y: 0, yaw: next === "map" ? 0 : from === "map" ? 0.35 : cam.yaw, span: from === "walk" ? (next === "map" ? 40 : 24) : cam.span * (next === "fly" ? 0.82 : 1 / 0.82) }, quick);
@@ -232,7 +273,7 @@ function makeMap(kit) {
     root.classList.toggle("picked", !!p); box.replaceChildren(); if (!p && time.card(box, null)) { root.classList.add("picked"); box.hidden = false; box.scrollTop = 0; return; }
     if (p) {
       const shut = el("button", "shut", "×"); shut.type = "button"; shut.setAttribute("aria-label", "Close"); shut.addEventListener("click", () => open(null));
-      const res = el("p", "res " + p.result, says(p.city.lang, p.result)), page = link(pageOf(p), "Open its page"); page.className = "go"; stepper(box, p); box.append(shut, el("h2", null, p.name), res);
+      const early = time.says() && p.unchecked, res = el("p", "res " + (early ? "held" : p.result), early ? `Not checked by then. Today: ${says(p.city.lang, p.result)}` : says(p.city.lang, p.result)), page = link(pageOf(p), "Open its page"); page.className = "go"; stepper(box, p); box.append(shut, el("h2", null, p.name), res);
       if (p.proved) box.append(el("p", "small", `${p.city.lang === "python" ? "Quixote" : "Hail"} proved that this version can't reach outside itself on its own.`));
       box.append(el("p", "small", [`${human(p.downloads)} downloads${p.city.lang === "rust" ? "" : " a month"}`, p.lines == null ? "" : `${num(p.lines)} line${p.lines === 1 ? "" : "s"}`].filter(Boolean).join(" · ")), page);
       if (time.on) time.card(box, p); if (p.city.lang === "rust") { if (!time.on) box.append(el("p", "small", "We haven't collected which crates use each other yet.")); }
@@ -260,10 +301,10 @@ function makeMap(kit) {
     press(zoom, "+", () => zoomBy(0.6)).setAttribute("aria-label", "Zoom in"); press(zoom, "−", () => zoomBy(1.7)).setAttribute("aria-label", "Zoom out");
     for (const [k, t, says_] of [["w", "↑", "Walk forward"], ["q", "↺", "Turn left"], ["s", "↓", "Walk back"], ["e", "↻", "Turn right"]]) { const b = press(pad, t, () => {}); b.setAttribute("aria-label", says_); b.addEventListener("pointerdown", (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); held.add(k); again(); }); for (const off of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(off, () => held.delete(k)); b.addEventListener("contextmenu", (e) => e.preventDefault()); }
     root.append(canvas, sheet, bar, found, root.card, key, zoom, pad, tip); Object.assign(root, { bar, key, canvas, views, cities, found, ctx: sheet.getContext("2d"), dpr: 1 });
-    root.hint = () => { const t = matchMedia("(pointer: coarse)").matches; tip.textContent = view === "walk" ? (t ? "Drag to look around. Use the arrows to walk." : "Drag to look around. Walk with W A S D or the arrow keys, Shift to run.") : t ? "Drag to move, pinch to zoom" + (view === "fly" ? ", twist to turn." : ".") : "Drag to move, scroll to zoom" + (view === "fly" ? ", right-drag to turn." : "."); };
+    root.hint = () => { const t = matchMedia("(pointer: coarse)").matches; tip.textContent = view === "walk" ? (t ? "Drag to look around. Use the arrows to walk." : "Drag to look around. Walk with W A S D or the arrow keys, Shift to run, Space to jump.") : t ? "Drag to move, pinch to zoom" + (view === "fly" ? ", twist to turn." : ".") : "Drag to move, scroll to zoom" + (view === "fly" ? ", right-drag to turn." : "."); };
     root.legend = () => { const p = (a, b) => { const e = el("p"); e.append(el("b", null, a), " " + b); return e; }, proved = world.all.some((q) => q.proved); inKey.replaceChildren(p("One building", "is one package, and its color is its result."), p("Nearer the middle", "means more downloads."), height === "lines" ? p("Taller in 3D", "means more lines of code. Each band up a wall is ten times as many.") : p("Taller in 3D", "means more packages here use it. Each band up a wall is ten packages."), p("A line", "joins two packages when one uses the other." + (time.on ? " For Rust, choose a crate to see its lines." : " Rust has none yet.")), ...(time.on ? [p("A white outline", "means people had pull requests merged in the repository behind it. Thicker means more people."), p("In an earlier month", "only what was out by then is drawn, and a color shows only if the check was done by then. Places and heights are today's.")] : []), ...(proved ? [p("A white square on a roof", "means Quixote or Hail proved it can't reach outside itself on its own.")] : [])); };
     root.keepOut = () => { const r = root.getBoundingClientRect(); return [bar, root.card, key, zoom, pad, tip, time.box].filter(Boolean).filter((e) => e.offsetParent).map((e) => { const b = e.getBoundingClientRect(); return [b.left - r.left - 4, b.top - r.top - 4, b.right - r.left + 4, b.bottom - r.top + 4]; }); };
-    new ResizeObserver(() => fit()).observe(root); root.fit = () => { root.dpr = Math.min(2, devicePixelRatio || 1); W = Math.max(1, root.clientWidth); H = Math.max(1, root.clientHeight); for (const c of [canvas, sheet]) { c.width = Math.round(W * root.dpr); c.height = Math.round(H * root.dpr); } };
+    new ResizeObserver(() => fit()).observe(root); root.fit = () => { root.dpr = Math.min(2, devicePixelRatio || 1); W = Math.max(1, root.clientWidth); H = Math.max(1, root.clientHeight); for (const c of [canvas, sheet]) { c.width = Math.round(W * root.dpr); c.height = Math.round(H * root.dpr); } if (deep) deep.resize(canvas.width, canvas.height); };
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); draw = null; }); canvas.addEventListener("webglcontextrestored", () => { start(canvas); again(); });
     hands(canvas);
   }
@@ -291,8 +332,8 @@ function makeMap(kit) {
     canvas.addEventListener("pointerup", up); canvas.addEventListener("pointercancel", up); canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("pointerleave", () => { if (over && draw) { over = null; draw.light(); again(); } });
     canvas.addEventListener("wheel", (e) => { e.preventDefault(); zoomBy(Math.exp(clamp(e.deltaY * (e.deltaMode ? 30 : 1), -240, 240) * 0.0022), ...here(e)); }, { passive: false });
-    const KEYS = new Set(["w", "a", "s", "d", "q", "e", "shift", "arrowup", "arrowdown", "arrowleft", "arrowright"]);
-    addEventListener("keydown", (e) => { if (!root.isConnected || !draw || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(e.target.tagName)) return; const k = e.key.toLowerCase(); if (k === "escape" && picked) return open(null); if (k === "+" || k === "=") return zoomBy(0.7); if (k === "-") return zoomBy(1.45); if (KEYS.has(k)) { if (k !== "shift") { e.preventDefault(); moving = null; root.touched = true; } held.add(k); again(); } });
+    const KEYS = new Set(["w", "a", "s", "d", "q", "e", "shift", "arrowup", "arrowdown", "arrowleft", "arrowright", " "]);
+    addEventListener("keydown", (e) => { if (!root.isConnected || !draw || e.ctrlKey || e.metaKey || e.altKey || e.key === " " && (view !== "walk" || e.target.tagName === "BUTTON") || /^(INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(e.target.tagName)) return; const k = e.key.toLowerCase(); if (k === "escape" && picked) return open(null); if (k === "+" || k === "=") return zoomBy(0.7); if (k === "-") return zoomBy(1.45); if (KEYS.has(k)) { if (k !== "shift") { e.preventDefault(); moving = null; root.touched = true; } held.add(k); again(); } });
     addEventListener("keyup", (e) => held.delete(e.key.toLowerCase())); addEventListener("blur", () => held.clear());
   }
 

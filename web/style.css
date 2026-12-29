@@ -254,7 +254,7 @@
 
   /* the map */
   .atlas { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #07090a; }
-  .atlas canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } .atlas .scene { cursor: grab; touch-action: none; outline: none; } .atlas .scene:active { cursor: grabbing; } .atlas .scene:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); } .atlas .sheet { pointer-events: none; }
+  .atlas canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; } .atlas .scene { cursor: grab; touch-action: none; outline: none; } .atlas .scene:active { cursor: grabbing; } .atlas .scene:focus-visible { box-shadow: inset 0 0 0 1px var(--accent); } .atlas .sheet { pointer-events: none; } .atlas .deep { pointer-events: none; visibility: hidden; } .atlas.rich .deep { visibility: visible; }
   .a-bar { position: absolute; left: 14px; top: 12px; right: 330px; display: flex; flex-wrap: wrap; gap: 8px; pointer-events: none; } .a-bar > * { pointer-events: auto; }
   .atlas .seg { display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; } .atlas .seg button { border: 0; border-radius: 0; padding: 6px 13px; color: var(--quiet); } .atlas .seg button:hover { color: var(--text); } .atlas .seg button.on { background: var(--accent); color: #04110a; }
   .a-bar select, .a-bar .road { background: var(--panel); color: var(--quiet); padding: 6px 10px; font-size: 13px; } .book .a-bar .road.on { color: var(--accent); border-color: var(--accent); }
@@ -288,3 +288,5 @@
     .timed.picked .a-card { bottom: 154px; max-height: 34%; } .timed[data-layer="people"].picked .a-card { bottom: 200px; } .timed .a-key { display: none; } .timed .a-zoom { bottom: 172px; } .timed[data-view="walk"] .a-pad { bottom: 172px; } .timed[data-view="walk"].picked .a-pad { bottom: calc(172px + 32%); }
   }
   .stepper { display: flex; align-items: center; gap: 6px; margin-right: 34px !important; } .book .stepper button { padding: 3px 10px; }
+@media (min-width: 981px) { .timed[data-view="walk"] .a-time, .timed[data-view="walk"].picked .a-time { left: 14px; right: auto; width: 640px; transform: none; } .timed[data-view="walk"] .a-key { bottom: 164px; } }
+@media (max-width: 760px) { .timed[data-view="walk"] .a-time { display: none; } .timed[data-view="walk"] .a-pad { bottom: 14px; } .timed[data-view="walk"].picked .a-card { bottom: 10px; max-height: 132px; } .timed[data-view="walk"].picked .a-pad { bottom: 152px; } }

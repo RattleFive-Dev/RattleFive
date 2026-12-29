@@ -1,0 +1,1 @@
+{ "name": "rattle5-world", "private": true, "type": "module", "scripts": { "build": "node build.mjs" }, "dependencies": { "three": "0.168.0" }, "devDependencies": { "esbuild": "0.25.12" } }
