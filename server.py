@@ -34,6 +34,7 @@ from reach.worker import Reacher
 from scanner.atlas import Atlas
 from scanner import asked, scan, sources, verdict
 from scanner.book import SIZES, Book
+from history import counts
 from scanner.holders import STAY, Holders, No
 from scanner.projects import Projects
 from scanner.nightly import Nightly
@@ -59,7 +60,7 @@ def human(n):
     return str(n)
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
-          "/lock.js": "text/javascript; charset=utf-8", "/walks.js": "text/javascript; charset=utf-8", "/watch.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/world.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
+          "/lock.js": "text/javascript; charset=utf-8", "/walks.js": "text/javascript; charset=utf-8", "/research.js": "text/javascript; charset=utf-8", "/watch.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/world.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
           "/icon.svg": "image/svg+xml", "/card.jpg": "image/jpeg", "/robots.txt": "text/plain; charset=utf-8"}
 
 
@@ -499,6 +500,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
     book = worker.book
     store = store or Store(registry)
     holders = holders or Holders(registry, book)
+    notebook = json.loads((HERE / "evidence/research/notebook.json").read_text("utf-8"))
+    counted = counts.count()                # the result files in this copy of the repo
     agents, atlas = Agents(book, store, worker, past=past.past if past and "receipts" in past.on else None, rounds=holders.rounds), Atlas(book, store)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
@@ -775,6 +778,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
                 return self.past(urllib.parse.unquote(path[:400]), query)
             if path == "/api/versions" and past and "watches" in past.on:
                 return self.map(atlas.versions())
+            if path == "/api/counts":
+                return self._send(200, {"now": atlas.counts(), "files": counted})
             if path == "/api/map":
                 return self.map()
             if path == "/api/registry":
@@ -798,6 +803,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
                     return self._send(200, holders.find(args.get("q", [""])[0].strip()[:200], args.get("ballot", ["rust"])[0]))
                 except No as e:
                     return self._send(e.status, {"error": str(e)})
+            if path == "/api/research" and past and "research" in past.on:
+                return self._send(200, notebook)
             if path == "/api/funding" and past and "funding" in past.on:
                 return self._send(200, holders.funding())
             if path == "/api/nightly" and nightly:

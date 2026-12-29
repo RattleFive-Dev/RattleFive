@@ -1,0 +1,37 @@
+# Tries some of our published Quixote and Hail results again, chosen at random, and keeps the record as a file of this run. It only runs when someone
+# starts it, writes nothing to the repo and has no secrets. Packages are downloaded and read, never run.
+name: Research
+on:
+  workflow_dispatch:
+    inputs:
+      most:
+        description: How many results to try again with each tool
+        default: "20"
+permissions:
+  contents: read
+jobs:
+  again:
+    if: github.repository == 'RattleFive-Dev/RattleFive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+      - name: Try again
+        env:
+          MOST: ${{ inputs.most }}
+        run: |
+          python3 -m research.pick --db "$RUNNER_TEMP/jobs.db" --most "$MOST" --seed "$GITHUB_RUN_ID"
+          for i in 1 2 3; do python3 -m research.jobs run --db "$RUNNER_TEMP/jobs.db" --network --most 1000 > /dev/null & done; wait
+          python3 -m research.jobs notebook --db "$RUNNER_TEMP/jobs.db" "$RUNNER_TEMP/notebook.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: notebook
+          path: ${{ runner.temp }}/notebook.json

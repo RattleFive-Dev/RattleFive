@@ -1,0 +1,367 @@
+{
+ "backend": "ordinary code on our machine, no AI model",
+ "roles": {
+  "atlas": true,
+  "euclid": false,
+  "davinci": false,
+  "socrates": true,
+  "mnemosyne": true
+ },
+ "jobs": [
+  {
+   "id": "4d6ab12df2e5c62ab6d7",
+   "role": "socrates",
+   "inputs": {
+    "name": "first",
+    "tool": "quixote",
+    "version": "2.0.2"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "quixote/results/2026-12-29.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "8d8e46e115ea8ac652c76123c0865e3ff18372aef6f03c22809ceefcea9dec86",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 0.9,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "c63ad882badd1a2f3c7e",
+   "role": "socrates",
+   "inputs": {
+    "name": "databricks-pypi-extras",
+    "tool": "quixote",
+    "version": "0.1"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "quixote/results/2026-12-29.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "3610106d6da381e82c2a77532b6d9079f3728acf1f96acf0abf85fa6c7b9aef6",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 1.0,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "91f5a7a2b94836875b5d",
+   "role": "socrates",
+   "inputs": {
+    "name": "py-openapi-schema-to-json-schema",
+    "tool": "quixote",
+    "version": "0.0.3"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "quixote/results/2026-12-29.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "456802186309257a9667fd50eca7c6ff6eaf9930ab09dcc87c54537e01066f09",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 1.0,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "583be89a0a5798e1d7a9",
+   "role": "socrates",
+   "inputs": {
+    "name": "korean_lunar_calendar",
+    "tool": "quixote",
+    "version": "0.4.0"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "quixote/results/2026-12-24.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "c042e20de0bb702add6bec8d0f6da1ea8d3b170838e63846f70420cf341fe4e7",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 1.0,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "e5dd2e1cf7bb0abf4433",
+   "role": "socrates",
+   "inputs": {
+    "name": "pydyf",
+    "tool": "quixote",
+    "version": "0.13.0"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "quixote/results/2026-12-24.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "85b28a3af8c35e6fe1415f2b3f1d6851cb3b52f53592c2cda4db9a00a8979677",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 1.1,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "d813a3b66da1db84dc29",
+   "role": "socrates",
+   "inputs": {
+    "name": "inflection",
+    "tool": "quixote",
+    "version": "0.6.1"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "quixote/results/2026-12-24.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "5e42274ef4b166485d216e58972a06fd4e99bfcc6b4de24ae3ae00d7b0b033c3",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 0.9,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "13a27578784637f794af",
+   "role": "socrates",
+   "inputs": {
+    "name": "@jest/diff-sequences",
+    "tool": "hail",
+    "version": "30.5.0"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "hail/results/2026-12-29.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "6dc2fa71ae511b8cd03ae6f51cfd326a88cc1e96163c6bf219a1d6c9968472d6",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 2.3,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "71b2007650701a5b6bea",
+   "role": "socrates",
+   "inputs": {
+    "name": "node-addon-api",
+    "tool": "hail",
+    "version": "8.9.2"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "hail/results/2026-12-24.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "4cd65698541b19a33f798f1dc25c02c6ed1c9d7749b8824b1a1ccecdd197c8ea",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 2.0,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "638ea007df602fd39fa3",
+   "role": "socrates",
+   "inputs": {
+    "name": "decamelize",
+    "tool": "hail",
+    "version": "7.0.0"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "hail/results/2026-12-24.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "1639c1e69ec2fc18868730dec9a2b052c354e76db9f017d082c36fd8406126fc",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 2.2,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "c048b0b95685053a2679",
+   "role": "socrates",
+   "inputs": {
+    "name": "@octokit/request-error",
+    "tool": "hail",
+    "version": "7.1.2"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "hail/results/2026-12-29.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "4155eb86b745a44d179e571ea35a5c3765cd95c80fb0191cf8be3fae10a1c8c7",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 3.3,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "0e359b0062e0253e6e5b",
+   "role": "socrates",
+   "inputs": {
+    "name": "quansync",
+    "tool": "hail",
+    "version": "1.0.0"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "hail/results/2026-12-29.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "79ff9faf2d1e62ce5fe30b70cbe5718e1bd6a69777f10d0a65a0d209c6da201a",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 2.2,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "dee72c218b58bcff1c28",
+   "role": "socrates",
+   "inputs": {
+    "name": "yallist",
+    "tool": "hail",
+    "version": "5.0.0"
+   },
+   "status": "checked",
+   "artifact": {
+    "published": "hail/results/2026-12-24.jsonl",
+    "proved": true,
+    "prover": true,
+    "checker": true,
+    "sha256": "7c9d43dbab7cab3b3133b0e6a5af14014482285316b39ec9f508efadd9ebce95",
+    "same": true,
+    "differs": [],
+    "by_someone_else": false
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 2.6,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "b11de91dbc7795713b2d",
+   "role": "atlas",
+   "inputs": {
+    "kind": "linked",
+    "name": "tabwriter",
+    "version": "1.3.0"
+   },
+   "status": "done",
+   "artifact": {
+    "found": [
+     {
+      "file": "evidence/linked/2026-12-23-2.jsonl",
+      "sha256": "08e1173ee641651a3095fe95d86ae314cd1f959888097debce3e0f9ca532eef1",
+      "result": "verified"
+     },
+     {
+      "file": "evidence/linked/2026-12-23.jsonl",
+      "sha256": "08e1173ee641651a3095fe95d86ae314cd1f959888097debce3e0f9ca532eef1",
+      "result": "verified"
+     }
+    ],
+    "same_files": true
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 0.4,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "489b39f9e2351485b1e5",
+   "role": "atlas",
+   "inputs": {
+    "kind": "rattle",
+    "name": "eikopixel",
+    "version": "0.1.0"
+   },
+   "status": "done",
+   "artifact": {
+    "found": [
+     {
+      "file": "evidence/nightly/2026-12-29.jsonl",
+      "sha256": "9a397d69f9a1d6b4216b8915bacd493c8c61134c7c2111839b2f4ed525963666",
+      "result": "verified"
+     }
+    ],
+    "same_files": true
+   },
+   "reason": null,
+   "tries": 1,
+   "seconds": 0.5,
+   "day": "2026-12-29"
+  },
+  {
+   "id": "9a3137d3706c06de2563",
+   "role": "euclid",
+   "inputs": {
+    "name": "log",
+    "version": "0.4.29"
+   },
+   "status": "unavailable",
+   "artifact": null,
+   "reason": "There's nothing here yet that can do this.",
+   "tries": 0,
+   "seconds": 0.0,
+   "day": "2026-12-29"
+  }
+ ]
+}

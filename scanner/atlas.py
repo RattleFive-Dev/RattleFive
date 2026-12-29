@@ -26,6 +26,16 @@ class Atlas:
                 self.body, self.made = gzip.compress(json.dumps(self.draw(), separators=(",", ":")).encode(), 6), time.monotonic()
             return self.body
 
+    def counts(self):
+        """Today's numbers from what the site knows: only the newest version of each package that we've read."""
+        with self.book.lock:
+            rust = [r["result"] for r in self.book.records.values() if r["source"] == "crates"]
+        out = {"rust": {"packages": len(rust), "newest_version_verified": rust.count("verified")}}
+        for lang in ("python", "javascript"):
+            rows = self.store._rows("SELECT name, version FROM packages WHERE lang=?", (lang,))
+            out[lang] = {"packages": len(rows), "newest_version_proved": sum(bool(self.store.proved.get(lang, n, v)) for n, v in rows)}
+        return out
+
     def versions(self):
         """The answer to /api/versions, the same for everybody: {language: {name: [newest version we've read, what was said about it]}}. A browser
         compares it with the packages that someone watches, so that nobody has to tell us which those are."""

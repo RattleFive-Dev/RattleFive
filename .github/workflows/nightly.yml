@@ -163,7 +163,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 -m nightly.collect place "$RUNNER_TEMP/out" "$DAY"
-          git add evidence/nightly quixote/results hail/results
+          git add evidence quixote/results hail/results README.md
           git diff --cached --quiet && exit 0
           git -c user.name="Rattle 5" -c user.email="noreply@rattlefive.com" commit -q -m "Add the results for the night of $DAY"
           for i in 1 2 3; do

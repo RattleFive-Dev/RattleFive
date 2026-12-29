@@ -90,7 +90,7 @@
   .empty { color: var(--dim); padding: 14px 16px; }
 
   footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px; border-top: 1px solid var(--line); background: var(--panel); }
-  footer .note { margin: 0 auto; color: var(--dim); font-size: 11px; white-space: nowrap; }
+  footer .note { margin: 0 auto; color: var(--dim); font-size: 11px; white-space: nowrap; } footer .note a { color: var(--quiet); }
 
   @media (max-width: 980px) {
     html { height: auto; } body { height: auto; min-height: 100vh; overflow: auto; display: block; }
@@ -245,6 +245,8 @@
   .project td.c-rank { width: 1%; padding-right: 0; color: var(--quiet); } .project td.c-votes { color: #eef5f0; } .project td.c-vote { width: 1%; } .c-vote .go { min-width: 5.6em; padding: 2px 10px; }
   .perks { margin: 8px 0 0; padding: 0; list-style: none; } .perks li { padding: 5px 0; max-width: 72ch; } .perks b { color: #eef5f0; font-weight: 600; }
   .walk { margin: 0 0 14px; padding: 0 0 12px; border-bottom: 1px solid var(--line); } .a-card .walk h3 { margin: 6px 0 2px; font-size: 15px; color: #eef5f0; } .a-card .walk ol { margin: 10px 0; padding-left: 20px; } .a-card .walk li { display: list-item; margin: 0 0 8px; } .a-card .walk li div { display: flex; gap: 4px; }
+  .book .sum { width: 100%; max-width: 760px; margin: 14px 0; } .book .sum thead { display: table-header-group; } .book .sum tr { display: table-row; } .book .sum td, .book .sum th { display: table-cell; position: static; width: auto; padding: 9px 12px 9px 0; white-space: normal; vertical-align: top; text-align: left; } .book .sum .n { padding: 9px 0 9px 12px; text-align: right; font-variant-numeric: tabular-nums; } .book .sum td .small { display: block; }
+  .a-card .walk li button.by { flex: none; text-align: center; } .atlas .a-bar .road.keep { display: block !important; }
   .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; } .book .acts button, .book .walk li div button { padding: 4px 10px; border: 1px solid var(--line); border-radius: 3px; } .book .acts button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); } .book .acts button:disabled { opacity: .4; cursor: default; } .walk > .go { margin-top: 4px; }
   .lanes { margin: 14px 0 10px; } .book .ballot tr.lane td { padding-top: 18px; color: var(--quiet); font-size: 13px; }
   .fund { margin: 26px 0 0; padding: 0 0 22px; border-bottom: 1px solid var(--line); } .fund h3 { margin: 0 0 4px; } .fund p { margin: 6px 0 0; } .fund progress { display: block; width: 100%; max-width: 72ch; height: 8px; margin: 12px 0 0; accent-color: var(--accent); }

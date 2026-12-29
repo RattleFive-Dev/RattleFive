@@ -16,11 +16,24 @@ Independent project. Not affiliated with or endorsed by Anthropic.
 | Scan | Reads every file of a crate for signs of malware | Live |
 | Precheck | Compares the source with Rattle's documented limits and estimates whether it could pass | Live |
 | Repair | Makes small edits that take out something Rattle doesn't support, then prechecks again | Live, early |
-| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Runs every night. 12,763 crate versions by 23 December 2026: 8,652 verified |
+| Rattle | Builds the crate with Rattle's compiler, which generates and checks the proofs | Runs every night |
 | Python and JavaScript | Reads a package's code and lists what it can reach, and what's new since the release before | Live. A reading, not a proof |
-| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. Runs every night. In the first run, 77 of 984 Python packages and 163 of 995 JavaScript packages proved |
+| Quixote and Hail | Try to prove that a Python or JavaScript package can't reach outside itself | Early. Runs every night. Not reviewed by anyone outside yet |
 | Map | Draws every package we've read as a building in a city, with lines between the ones that use each other | Live |
 | AI agents | An MCP server that answers questions about packages in all three languages | Live |
+
+What the files in this repo add up to. [Why the numbers we've published differ](evidence/COUNTS.md)
+
+<!-- counts: written by history/counts.py -->
+
+| | Until | Versions tried | Versions passed | Packages passed |
+|---|---|---|---|---|
+| Rust crates, each checked by itself | 2026-12-29 | 14,231 | 9,838 | 9,607 |
+| Rust crates, checked together with the ones they need | 2026-12-23 | 171 | 32 | 16 |
+| Python packages, by Quixote | 2026-12-29 | 1,255 | 114 | 112 |
+| JavaScript packages, by Hail | 2026-12-29 | 1,493 | 250 | 246 |
+
+<!-- /counts -->
 
 The precheck and Repair give estimates from reading source text. Only Rattle can
 verify a crate. A flag from the scan means a person should look closer; it isn't proof of malware.

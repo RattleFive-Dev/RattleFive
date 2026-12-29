@@ -71,6 +71,9 @@ def place(out, day, here=HERE):
         with open(index, "a", encoding="ascii", newline="\n") as f:
             f.write(f"{path} {hashlib.sha256(data).hexdigest()}\n")
         added.append(path)
+    if added:
+        from history.counts import write
+        write(here)
     print("\n".join(added) or "nothing new")
     return added
 

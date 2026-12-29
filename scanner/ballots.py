@@ -147,6 +147,9 @@ class Ballots:
             self.reg.db.commit()
 
     def of(self, crate):
-        """The linked and repaired checks of a crate, newest first."""
-        return [{"lane": lane, "version": v, "answer": a, "file": f, "at": at, **json.loads(d)} for lane, v, a, d, f, at in
-                self._rows("SELECT lane, version, answer, detail, file, at FROM side_checks WHERE crate=? ORDER BY at DESC, file DESC, lane", (crate,))]
+        """The linked and repaired checks of a crate, newest first. The same check done twice, with the same crates beside it, shows once."""
+        out = {}
+        for lane, v, a, d, f, at in self._rows("SELECT lane, version, answer, detail, file, at FROM side_checks WHERE crate=? ORDER BY at DESC, file DESC, lane", (crate,)):
+            r = {"lane": lane, "version": v, "answer": a, "file": f, "at": at, **json.loads(d)}
+            out.setdefault((lane, v, json.dumps(r.get("needs"), sort_keys=True), r.get("repaired_sha256")), r)
+        return list(out.values())
