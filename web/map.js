@@ -153,9 +153,9 @@ function makeMap(kit) {
     const { e, f } = P, K = P.k * H / 2, close = (p) => { const w = (p.x - e[0]) * f[0] + (p.h - e[1]) * f[1] + (p.z - e[2]) * f[2], s = K / w; return w > 0.05 && (walk ? w < 15 : s > 15 || (order === world.byUse ? p.used.length > 19 : p.i < 14) && s > (p.city.n > 5000 ? 2.6 : 5)); };
     if (!walk && !picked && order === world.byUse) for (const p of order.slice(0, 24)) if (p.used.length > 40 && close(p)) tag(p, "#eef5f0");
     const top = (c) => project(c.x, 0, c.z - c.r - 3);
-    if (!walk) for (const c of world.cities) { const q = top(c); if (q && c.r * q[2] > 24) for (const size of [16, 14, 12]) { const w = size * 0.3 * (TITLE[c.lang].length + 2 + num(c.n).length) + 7; if (say(`${TITLE[c.lang]}  ${num(c.n)}`, q[0] > 0 && q[0] < W ? clamp(q[0], w, Math.max(w, W - w)) : q[0], q[1] - 9, size, "#eef5f0")) break; }          // whole and on the screen, smaller where two would touch
+    if (!walk) for (const c of world.cities) { const q = top(c); if (q && c.r * q[2] > 24) for (const size of [16, 14, 12]) { const w = size * 0.3 * (TITLE[c.lang].length + 2 + num(c.n).length) + 7; if (say(`${TITLE[c.lang]}  ${num(time.says() ? c.buildings.reduce((k, p) => k + !(p.gone || p.undated), 0) : c.n)}`, q[0] > 0 && q[0] < W ? clamp(q[0], w, Math.max(w, W - w)) : q[0], q[1] - 9, size, "#eef5f0")) break; }          // whole and on the screen, smaller where two would touch
     }
-    if (!walk) for (const c of world.cities) {
+    if (!walk && !time.says()) for (const c of world.cities) {
       const q = top(c);
       if (q && c.r * q[2] > 90) for (const s of c.slices) for (const part of s.to - s.from > 1 ? [0.5, 0.35, 0.65, 0.2, 0.8] : [0.5]) { const a = mix(s.from, s.to, part), R = c.r + 1.5 + 14 / q[2], e = project(c.x + Math.sin(a) * R, 0, c.z - Math.cos(a) * R); if (e && e[0] > 0 && e[0] < W && say(`${says(c.lang, s.result)} ${num(s.n)}`, e[0], e[1], 12, COLORS[s.result] === "#6f8078" ? "#9aaba2" : COLORS[s.result], false, clamp((e[0] - q[0]) / (c.r * q[2]) * 1.4, -1, 1))) break; }
     }

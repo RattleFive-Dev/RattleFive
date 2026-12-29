@@ -1,0 +1,62 @@
+# Every day: reads when packages' versions came out and which pull requests were merged in the repositories behind them, and puts the record
+# in the release called `history`, where each new copy takes the place of the old one. It never goes into the repo's own history, so that an
+# account that asks to be left out is really gone. Uses only this job's own token, which can read what's public and nothing else.
+name: History
+on:
+  schedule:
+    - cron: "7 9 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: history
+jobs:
+  collect:
+    if: github.repository == 'RattleFive-Dev/RattleFive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Take the copy from yesterday
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/h" && cd "$RUNNER_TEMP/h"
+          code="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/history")"
+          if [ "$code" = 404 ]; then echo "this is the first run"; exit 0; fi
+          [ "$code" = 200 ]                       # anything else is a fault, and starting over would lose what's there
+          gh release download history -R "$GITHUB_REPOSITORY" -p history.json -p history.db.gz --clobber
+          echo "$(python3 -c 'import json; print(json.load(open("history.json"))["sha256"])')  history.db.gz" | sha256sum -c -
+          gzip -d history.db.gz && rm history.json
+      - name: Collect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PEOPLE_LEFT_OUT: ${{ secrets.PEOPLE_LEFT_OUT }}
+        run: python3 -m history.collect run --db "$RUNNER_TEMP/h/history.db" --site https://rattlefive.com --minutes 50
+      - name: Pack
+        run: python3 -m history.pack "$RUNNER_TEMP/h/history.db" "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: history
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 1
+  publish:                     # the only job that may write, and it runs none of our programs
+    needs: collect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: history
+          path: ${{ runner.temp }}/out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view history -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || gh release create history -R "$GITHUB_REPOSITORY" --prerelease --title "Dated record" --notes "What the map's month slider and People view are drawn from. Each day's copy takes the place of the one before."
+          gh release upload history -R "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/out/history.db.gz"
+          gh release upload history -R "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/out/history.json"

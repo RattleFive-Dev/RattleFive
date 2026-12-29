@@ -41,6 +41,7 @@ CREATE INDEX proof_package ON proof (package, at);
 def create(path):
     db = sqlite3.connect(path, isolation_level=None, timeout=30)
     db.execute("PRAGMA foreign_keys=ON")
+    db.execute("PRAGMA secure_delete=ON")               # what's taken out is overwritten, and not only marked as free
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='meta'").fetchone():
         db.executescript("PRAGMA page_size=4096;" + SCHEMA)
         db.execute("INSERT INTO meta VALUES ('version', ?)", (str(VERSION),))
@@ -75,7 +76,7 @@ class Past:
 
     def __init__(self, folder, left_out=None, clock=time.time):
         self.folder, self.left_out, self.clock, self.lock = pathlib.Path(folder), left_out, clock, threading.RLock()
-        self.db, self.rev, self.frames = None, None, collections.OrderedDict()
+        self.db, self.rev, self.frames, self.about_all = None, None, collections.OrderedDict(), None
         self.folder.mkdir(parents=True, exist_ok=True)
         if (self.folder / "history.db").is_file():
             self.open()
@@ -86,6 +87,7 @@ class Past:
         new = self.folder / "next.db"
         shutil.copyfile(file, new)
         db = sqlite3.connect(new, isolation_level=None)
+        db.execute("PRAGMA secure_delete=ON")
         try:
             if db.execute("SELECT value FROM meta WHERE key='version'").fetchone() != (str(VERSION),):
                 raise RuntimeError("the new copy has another version")
@@ -103,10 +105,7 @@ class Past:
 
     def _asked(self):
         """The file of those who asked: lines of `account ID` and `repository ID`. It stays on the server."""
-        try:
-            lines = [x.split() for x in pathlib.Path(self.left_out).read_text("utf-8").splitlines()] if self.left_out else []
-        except OSError:
-            lines = []
+        lines = [x.split() for x in pathlib.Path(self.left_out).read_text("utf-8").splitlines()] if self.left_out else []      # if it can't be read, no new copy is taken in
         return [x[1] for x in lines if len(x) == 2 and x[0] == "account"], [x[1] for x in lines if len(x) == 2 and x[0] == "repository"]
 
     def open(self):
@@ -135,7 +134,22 @@ class Past:
         found = self.rows("SELECT value FROM meta WHERE key=?", (key,))
         return json.loads(found[0][0]) if found else None
 
+    def warm(self):
+        """Work out what every visitor asks for first, so that nobody waits for it."""
+        if self.db:
+            self.manifest()
+            self.frame()
+
     def manifest(self):
+        with self.lock:
+            if self.about_all and self.about_all["rev"] == self.rev:
+                return self.about_all
+        out = self._manifest()
+        with self.lock:
+            self.about_all = out
+        return out
+
+    def _manifest(self):
         until = self.meta("until") or 0
         first = lambda sql: (self.rows(sql)[0][0])
         starts = {"software": first("SELECT MIN(at) FROM release"), "people": first("SELECT MIN(at) FROM merge"), "proofs": first("SELECT MIN(at) FROM proof")}

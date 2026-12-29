@@ -63,7 +63,7 @@ function makeTime(kit, map) {
   function label(state) {
     const m = at.month, say = m ? words(m) : "Now"; dock.when.textContent = say; dock.range.value = m ? idx(m) : last(); dock.range.setAttribute("aria-valuetext", say); dock.pick.value = m || manifest.now_month; dock.live.classList.toggle("on", !m); dock.live.setAttribute("aria-pressed", !m);
     dock.state.textContent = state === "reading" ? (shown === at.month ? "" : `Reading. The map still shows ${shown ? words(shown) : "now"}.`) : state || (m ? "" : `As of ${day(manifest.until)}`);
-    for (const b of dock.layers.children) { b.classList.toggle("on", b.dataset.k === at.layer); b.setAttribute("aria-pressed", b.dataset.k === at.layer); } dock.window.hidden = at.layer !== "people"; dock.window.value = at.window; dock.compare.classList.toggle("on", !!at.compare); dock.compare.setAttribute("aria-pressed", !!at.compare);
+    for (const b of dock.layers.children) { b.classList.toggle("on", b.dataset.k === at.layer); b.setAttribute("aria-pressed", b.dataset.k === at.layer); } dock.window.hidden = at.layer !== "people"; dock.box.parentNode.dataset.layer = at.layer; dock.window.value = at.window; dock.compare.classList.toggle("on", !!at.compare); dock.compare.setAttribute("aria-pressed", !!at.compare);
   }
   const buttons = () => { dock.play.textContent = playing ? "Pause" : "Play"; dock.play.setAttribute("aria-pressed", !!playing); };
   function step(n) { const i = Math.min(last(), Math.max(first(), (at.month ? idx(at.month) : last()) + n)); set({ month: i >= last() ? "" : month(i) }); }
@@ -163,7 +163,7 @@ function makeTime(kit, map) {
 
   return {
     /** Called once the map stands. Adds the dock if this part of the site is on. */
-    async start(root, bar, text) { try { const c = await fetch("config.json").then((r) => r.json()); if (!(c.features || []).some((f) => f === "history" || f === "people")) return; if (!await ready()) return; } catch (e) { return; } if (dock) return; root.append(build(bar)); root.classList.add("timed"); on = true; at = read(text); root.legend(); show(false); },
+    async start(root, bar, text) { try { const c = await fetch("config.json").then((r) => r.json()); if (!(c.features || []).some((f) => f === "history" || f === "people")) return; if (!await ready()) return; } catch (e) { return; } if (dock) return; root.append(build(bar)); root.classList.add("timed"); on = true; const key = root.querySelector(".a-key"); if (key) key.open = false; at = read(text); root.legend(); show(false); },
     land(text) { if (!on) return; const next = read(text); if (JSON.stringify(next) === JSON.stringify(at)) return map.card(); at = next; show(false); },
     card, draw, query, stop() { playing = 0; clearTimeout(timer); if (stop) stop.abort(); if (dock) buttons(); }, changed() { if (on && at.layer === "people") show(false); }, get box() { return dock && dock.box; }, get on() { return on; }, says: () => at.month ? words(at.month) : "",
   };

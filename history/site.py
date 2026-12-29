@@ -121,7 +121,19 @@ def fetch(name, to=None, most=100_000):
 class Taker(threading.Thread):
     def __init__(self, past, log=lambda *a: None, read=fetch):
         super().__init__(daemon=True)
-        self.past, self.log, self.read, self.had = past, log, read, None
+        self.past, self.log, self.read, self.had, self.asked = past, log, read, None, None
+
+    def leave_out(self):
+        """Someone was added to the file of those who asked: take them out of the copy that's here, without waiting for the next one."""
+        now = self.past._asked()
+        mark, had = self.past.folder / "asked", self.asked
+        name = hashlib.sha256(json.dumps(now).encode()).hexdigest()
+        had = had or (mark.read_text() if mark.is_file() else hashlib.sha256(json.dumps(([], [])).encode()).hexdigest())
+        if name != had and self.past.db:
+            self.past.adopt(self.past.folder / "history.db")
+            self.log("history the list of who asked to be left out changed, and the record follows it", "ok", "history")
+        mark.write_text(name)
+        self.asked = name
 
     def look(self):
         try:
@@ -157,7 +169,9 @@ class Taker(threading.Thread):
     def run(self):
         while True:
             try:
+                self.leave_out()
                 self.look()
+                self.past.warm()
             except Exception as e:
                 self.log(f"error   history: {type(e).__name__}: {str(e)[:120]}", "high", "error")
             time.sleep(EVERY)

@@ -11,6 +11,7 @@ It asks for public facts about releases and merged pull requests. It downloads n
 Accounts are kept by GitHub's own number, never matched by name, address or anything else. Bots, forks and private repositories are left out.
 """
 import argparse
+import collections
 import concurrent.futures
 import datetime
 import hashlib
@@ -299,8 +300,9 @@ ANSWER = {"verified": "verified", "partial": "passed, not counted", "no function
 
 def checks(db, root=HERE, log=print):
     """Our results, from the files in this repository. A check is dated by the day in its file's name, never by the release it is about."""
-    n = 0
+    n, times = 0, collections.Counter()
     db.execute("BEGIN")
+    db.execute("DELETE FROM proof")
     for kind, lang, files in (("rattle", "rust", [*root.glob("evidence/rattle-*.jsonl"), *root.glob("evidence/nightly/*.jsonl")]), ("linked", "rust", root.glob("evidence/linked-*.jsonl")), ("repaired", "rust", root.glob("evidence/repaired-*.jsonl")),
                               ("quixote", "python", root.glob("quixote/results/*.jsonl")), ("hail", "javascript", root.glob("hail/results/*.jsonl"))):
         for file in sorted(files):
@@ -316,7 +318,8 @@ def checks(db, root=HERE, log=print):
                 answer = ("proved" if r["proved"] else "not proved") if "proved" in r else ANSWER.get(r.get("group"), "no answer")
                 db.execute("INSERT OR IGNORE INTO package (lang, name) VALUES (?,?)", (lang, name))
                 (i,), = db.execute("SELECT id FROM package WHERE lang=? AND name=?", (lang, name))
-                key = hashlib.sha256(f"{path}\n{line}\n{name}\n{r['version']}".encode()).hexdigest()[:16]
+                times[path, name, r["version"]] += 1                  # the line can move when a day's file grows, and the receipt's number has to stay
+                key = hashlib.sha256(f"{path}\n{name}\n{r['version']}\n{times[path, name, r['version']]}".encode()).hexdigest()[:16]
                 keep = {k: v for k, v in r.items() if k in ("group", "error", "features", "left_out", "seconds", "modules", "files", "lines", "functions", "uses", "stops", "prover", "checker", "linked", "needs", "patch_sha256", "repaired_sha256", "edits")}
                 db.execute("INSERT OR REPLACE INTO proof VALUES (?,?,?,?,?,?,?,?,?)", (key, i, r["version"], kind, answer, at, f"{path}#L{line}", r.get("sha256"), json.dumps(keep, separators=(",", ":"))))
                 n += 1

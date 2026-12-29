@@ -85,6 +85,7 @@ class Record(unittest.TestCase):
         self.file = os.path.join(self.folder.name, "made.db")
         fill(self.file)
         self.left = os.path.join(self.folder.name, "left.txt")
+        open(self.left, "w").close()
         self.past = Past(os.path.join(self.folder.name, "site"), self.left)
         self.past.adopt(self.file)
         self.addCleanup(lambda: self.past.db.close())
