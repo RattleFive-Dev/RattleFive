@@ -3,12 +3,12 @@
   "rattle": {
    "language": "rust",
    "what": "Rust crates, each checked by itself",
-   "until": "2026-12-29",
-   "attempts": 15860,
-   "versions": 15823,
-   "packages": 15375,
-   "versions_passed": 11126,
-   "packages_passed": 10893
+   "until": "2026-12-30",
+   "attempts": 17457,
+   "versions": 17417,
+   "packages": 16965,
+   "versions_passed": 12363,
+   "packages_passed": 12127
   },
   "linked": {
    "language": "rust",
@@ -33,22 +33,22 @@
   "quixote": {
    "language": "python",
    "what": "Python packages, by Quixote",
-   "until": "2026-12-29",
-   "attempts": 1568,
-   "versions": 1568,
-   "packages": 1560,
-   "versions_passed": 170,
+   "until": "2026-12-30",
+   "attempts": 1698,
+   "versions": 1698,
+   "packages": 1672,
+   "versions_passed": 172,
    "packages_passed": 168
   },
   "hail": {
    "language": "javascript",
    "what": "JavaScript packages, by Hail",
-   "until": "2026-12-29",
-   "attempts": 2076,
-   "versions": 2076,
-   "packages": 2027,
-   "versions_passed": 382,
-   "packages_passed": 378
+   "until": "2026-12-30",
+   "attempts": 2605,
+   "versions": 2605,
+   "packages": 2542,
+   "versions_passed": 512,
+   "packages_passed": 506
   }
  },
  "rust_by_day": {
@@ -63,6 +63,10 @@
   "2026-12-29": {
    "versions_passed": 11126,
    "packages_passed": 10893
+  },
+  "2026-12-30": {
+   "versions_passed": 12363,
+   "packages_passed": 12127
   }
  }
 }
