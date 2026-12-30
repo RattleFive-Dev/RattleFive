@@ -41,7 +41,8 @@
     const ln = el("div", "ln " + (ev.tone || ""));
     if (ev.tag === "rattle5" && ev.tone === "bold" && /^target/.test(ev.text)) ln.classList.add("sep");
     ln.append(el("span", "ts", ts), el("span", "tag", ev.tag || ""));
-    const tx = el("span", "tx", animate ? "" : ev.text);
+    const tx = el("span", "tx", animate ? "" : ev.text), skipped = animate && /^skip\s+(\S+) .* needs /.exec(ev.text);
+    if (skipped) reading(skipped[1], "not ready for Rattle");
     ln.append(tx);
     log.append(ln);
     while (log.childElementCount > MAX_LINES) log.firstElementChild.remove();
@@ -81,21 +82,20 @@
     requestAnimationFrame(() => sweep.classList.add("run"));
   }
 
+  // tells the snake (home.js) which package the scan is at
+  const reading = (name, say) => window.dispatchEvent(new CustomEvent("r5:reading", { detail: { name, say } }));
+
   function showTarget(ev) {
+    if (ev.crate && !bulk) reading(ev.crate.split(" ")[0], "being read now");
     const t = $("target"); t.replaceChildren();
-    const name = el("div", "name"); const a = el("a", null, ev.full_name);
+    const name = el("span", "name"); const a = el("a", null, ev.full_name);
     a.href = ev.url; a.target = "_blank"; a.rel = "noopener noreferrer"; name.append(a);
-    t.append(name, el("div", "meta", ev.downloads != null
-      ? `⬇ ${human(ev.downloads)} downloads   crate ${ev.crate}   from crates.io`
-      : `★ ${ev.stars}   ${ev.license}   ${ev.size_kb} KB`));
-    if (ev.description) t.append(el("div", "desc", ev.description));
+    t.append(name, el("span", "meta", ev.downloads != null ? `⬇ ${human(ev.downloads)}` : `★ ${ev.stars}`));
+    t.title = ev.description || "";
   }
 
   function setStats(ev) {
-    const c = ev.counts || {};
-    for (const k of ["scanned", "ready", "flagged", "unverifiable", "verified"]) $("n-" + k).textContent = c[k] ?? 0;
     if (ev.precheck) setPrecheck(ev.precheck);
-    if (ev.api_remaining != null) $("n-api").textContent = `${ev.api_remaining}/${ev.api_limit}`;
     const st = $("state"); st.textContent = ev.state || "idle"; st.className = "pill " + (ev.state || "");
   }
 
@@ -118,7 +118,6 @@
     const behind = (registry.precheck.checked ?? 0) - (c.checked ?? 0);
     if (behind > 0 && behind < 1000) return;
     registry.precheck = c;
-    $("n-prechecked").textContent = num(c.checked);
     $("tabs").querySelector('[data-k="precheck"] span').textContent = num(c.checked);
     if (tab === "precheck") drawTally();
   }
@@ -264,7 +263,7 @@
     box.append(runs);
     return box;
   }
-  $("cc").addEventListener("click", () => { tab = "verified"; renderRegistry(); $("tabs").scrollIntoView({ block: innerWidth <= 980 ? "start" : "nearest" }); });
+  $("cc").addEventListener("click", () => { tab = "verified"; renderRegistry(); $("tabs").scrollIntoView({ block: "center" }); });
 
   // ---------- registry ----------
   let refreshTimer = null, soon = null;

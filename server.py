@@ -40,6 +40,7 @@ from scanner.holders import STAY, Holders, No
 from scanner.projects import Projects
 from scanner.nightly import Nightly
 from scanner.registry import PROOF_STATUSES, Registry
+from scanner.skin import Skin
 from scanner.rules import redact
 
 HERE = pathlib.Path(__file__).parent
@@ -62,6 +63,8 @@ def human(n):
 STATIC = {"/style.css": "text/css; charset=utf-8", "/app.js": "text/javascript; charset=utf-8",
           "/snakes.js": "text/javascript; charset=utf-8", "/book.js": "text/javascript; charset=utf-8",
           "/lock.js": "text/javascript; charset=utf-8", "/walks.js": "text/javascript; charset=utf-8", "/research.js": "text/javascript; charset=utf-8", "/watch.js": "text/javascript; charset=utf-8", "/holders.js": "text/javascript; charset=utf-8", "/packages.js": "text/javascript; charset=utf-8", "/map.js": "text/javascript; charset=utf-8", "/time.js": "text/javascript; charset=utf-8", "/world.js": "text/javascript; charset=utf-8", "/evidence.js": "text/javascript; charset=utf-8", "/example.lock": "text/plain; charset=utf-8", "/banner.webp": "image/webp",
+          "/home.js": "text/javascript; charset=utf-8", "/cascadia.woff2": "font/woff2",
+          **{f"/{n}.webp": "image/webp" for n in ("snake-head-0", "snake-head-1", "snake-body", "snake-tail", "snake-rattle", "city")},
           "/icon.svg": "image/svg+xml", "/card.jpg": "image/jpeg", "/robots.txt": "text/plain; charset=utf-8"}
 
 
@@ -89,6 +92,7 @@ class Hub:
     def __init__(self):
         self.clients = set()
         self.history = collections.deque(maxlen=500)
+        self.latest = {}              # the newest state, target and file: a long run of log lines pushes them out of the history
         self.lock = threading.Lock()
         self.seq = 0
 
@@ -98,6 +102,8 @@ class Hub:
             ev = {"id": self.seq, "t": time.time(), "kind": kind, **payload}
             if keep:
                 self.history.append(ev)
+                if kind in ("stats", "repo", "file"):
+                    self.latest[kind] = ev
             for q in list(self.clients):
                 try:
                     q.put_nowait(ev)
@@ -109,6 +115,7 @@ class Hub:
         q = queue.Queue(maxsize=2000)
         with self.lock:
             backlog = list(self.history)
+            backlog = sorted((e for e in self.latest.values() if e["id"] < backlog[0]["id"]), key=lambda e: e["id"]) + backlog if backlog else backlog
             self.clients.add(q)
         return q, backlog
 
@@ -505,6 +512,7 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
     notebook = json.loads(ours("research/notebook.json")) or {"backend": jobs.BACKEND, "roles": {}, "jobs": []}
     counted = counts.valid(ours("counts.json")) or {}         # until the first night brings newer ones
     agents, atlas = Agents(book, store, worker, past=past.past if past and "receipts" in past.on else None, rounds=holders.rounds), Atlas(book, store)
+    skin = Skin(book)
     kept, making = {"at": None, "body": b""}, threading.Lock()
 
     def page_lists():
@@ -534,7 +542,7 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "public, max-age=86400" if ctype.startswith("image/") else "no-store")
+            self.send_header("Cache-Control", "public, max-age=86400" if ctype.startswith(("image/", "font/")) else "no-store")
             if cookie is not None:                  # scripts can't read it, and other sites' pages can't make a browser send it
                 self.send_header("Set-Cookie", f"r5holder={cookie}; Path=/api/; HttpOnly; SameSite=Strict; Max-Age={STAY if cookie else 0}"
                                                + ("; Secure" if worker.public else ""))
@@ -784,6 +792,8 @@ def make_handler(hub, registry, worker, holders=None, store=None, nightly=None, 
                 return self._send(200, {"now": atlas.counts(), "files": registry.get_meta("counts") or counted})
             if path == "/api/map":
                 return self.map()
+            if path == "/api/skin":
+                return self.map(skin.gzipped())
             if path == "/api/registry":
                 return self._send(200, page_lists())
             if path.startswith("/api/repair/"):

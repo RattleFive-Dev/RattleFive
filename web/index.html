@@ -40,13 +40,10 @@
   <a class="x-link" href="https://x.com/rattle5ive" target="_blank" rel="noopener noreferrer" aria-label="Rattle five on X"><svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg><span>rattle5ive</span></a>
   <button class="ca" id="ca" type="button" title="Copy the contract address 7bEb8AZ2rxuBhf73jMXPvAQz39jk4WzLb3HDnizJpump"><span class="ca-k">CA</span><span class="ca-full" id="caText">7bEb8AZ2rxuBhf73jMXPvAQz39jk4WzLb3HDnizJpump</span><span class="ca-short" aria-hidden="true">7bEb8A…zJpump</span><span class="ca-do" id="caDo" aria-live="polite">copy</span></button>
   <div class="counts">
-    <span>scanned <b id="n-scanned">0</b></span>
-    <span class="c-ready">ready <b id="n-ready">0</b></span>
-    <span class="c-pre">prechecked <b id="n-prechecked">0</b></span>
-    <span class="c-flagged">flagged <b id="n-flagged">0</b></span>
-    <span class="c-unv">can't verify <b id="n-unverifiable">0</b></span>
-    <span>verified <b id="n-verified">0</b></span>
-    <span>api <b id="n-api">–</b></span>
+    <span>read <b data-n="total">–</b></span>
+    <span class="c-ready">verified <b data-n="verified">–</b></span>
+    <span>waiting <b data-n="waiting">–</b></span>
+    <span class="c-flagged">flagged <b data-n="flagged">–</b></span>
   </div>
 </header>
 
@@ -55,31 +52,70 @@
   <input id="q" type="search" aria-label="Search for a package, or paste a link" placeholder="Search or paste a link" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200">
 </form>
 
-<main>
-  <section class="term" id="term" aria-live="polite"><div id="log"></div><span class="cursor"></span></section>
-  <section class="side">
-    <div class="target" id="target"><div class="meta">waiting for the first repository…</div></div>
-    <div class="code">
-      <div class="code-head"><span class="path" id="c-path">no file yet</span><span class="badge" id="c-ctx">read-only</span><span id="c-lines"></span></div>
-      <div class="code-body" id="c-body"><div class="sweep" id="sweep"></div><div class="code-empty">Files appear here as they are read. Nothing is executed.</div></div>
-    </div>
-    <div class="reg">
-      <div class="tabs" id="tabs">
-        <button data-k="verified">Verified <span>0</span></button>
-        <button data-k="ready" class="on">Ready <span>0</span></button>
-        <button data-k="precheck">Precheck <span>0</span></button>
-        <button data-k="repair">Repair <span>0</span></button>
-        <button data-k="flagged">Flagged <span>0</span></button>
-        <button data-k="unverifiable">Could not verify <span>0</span></button>
+<main class="home" id="home">
+  <div class="long">
+    <div class="serpent" id="serpent">
+      <div class="drawn" aria-hidden="true"><i class="s-head"></i><i class="s-body"></i></div>
+      <div class="lit" id="lit">
+        <div class="drawn" aria-hidden="true"><i class="s-head"></i><i class="s-body"></i></div>
+        <div class="tiles"><canvas id="ground" aria-hidden="true"></canvas><canvas id="glyphs" role="img" aria-label="One long rattlesnake, seen from above. Each of its scales is one Rust package, written in its own name and colored by its result."></canvas></div>
       </div>
-      <div class="rows" id="rows"></div>
+      <span class="scan" id="scan"></span>
     </div>
+    <div class="col">
+      <section class="lead">
+        <h2><span data-n="verified">–</span> proved.<br><span data-n="left">–</span> to go.</h2>
+        <p class="says">Rattle 5 reads open source code without running it. Then Anthropic's Rattle compiler tries to prove that a Rust package can't hit undefined behavior.</p>
+        <p class="hint">Every scale is a package. Scroll to scan them, or pick one.</p>
+        <form class="look" id="look"><input type="search" aria-label="Look up a package" placeholder="fastrand" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="200"><button type="submit">Look up</button></form>
+        <p class="small" id="mix"></p>
+      </section>
+      <div class="live">
+        <div class="ph"><b>Live scan</b><span class="target" id="target"></span></div>
+        <section class="term" id="term" tabindex="0" aria-label="The scan's log" aria-live="polite"><div id="log"></div><span class="cursor"></span></section>
+        <div class="code">
+          <div class="code-head"><span class="path" id="c-path">no file yet</span><span class="badge" id="c-ctx">read-only</span><span id="c-lines"></span></div>
+          <div class="code-body" id="c-body"><div class="sweep" id="sweep"></div><div class="code-empty">Files appear here as they are read. Nothing is executed.</div></div>
+        </div>
+      </div>
+      <section class="lists">
+        <h2>The latest results</h2>
+        <div class="reg">
+          <div class="tabs" id="tabs">
+            <button data-k="verified">Verified <span>0</span></button>
+            <button data-k="ready" class="on">Ready <span>0</span></button>
+            <button data-k="precheck">Precheck <span>0</span></button>
+            <button data-k="repair">Repair <span>0</span></button>
+            <button data-k="flagged">Flagged <span>0</span></button>
+            <button data-k="unverifiable">Could not verify <span>0</span></button>
+          </div>
+          <div class="rows" id="rows"></div>
+        </div>
+      </section>
+      <section id="known" hidden>
+        <h2>Some you already depend on</h2>
+        <table class="known"><thead><tr><th scope="col">Verified crate</th><th scope="col">Downloads</th><th scope="col">Lines</th></tr></thead><tbody id="knownRows"></tbody></table>
+        <p class="small">A verified crate can still panic or give a wrong answer. It can't hit undefined behavior.</p>
+      </section>
+      <section class="city">
+        <h2>Every package is a building</h2>
+        <a href="#/map" tabindex="-1" aria-hidden="true"><img src="city.webp" width="1680" height="880" loading="lazy" alt=""></a>
+        <a class="go" href="#/map">Walk the map</a>
+      </section>
+    </div>
+    <div class="dock"><p class="tell"><b id="readout">Every scale is a package</b><a id="readopen" hidden>Open its page</a></p><div class="only" role="group" aria-label="Show one result"><button type="button" data-only="verified" aria-pressed="false"><i></i>Verified <b data-n="verified">–</b></button><button type="button" data-only="passed" aria-pressed="false"><i></i>Passed <b data-n="passed">–</b></button><button type="button" data-only="waiting" aria-pressed="false"><i></i>Waiting <b data-n="waiting">–</b></button><button type="button" data-only="turned_down" aria-pressed="false"><i></i>Turned down <b data-n="turned_down">–</b></button><button type="button" data-only="held" aria-pressed="false"><i></i>Not ready <b data-n="held">–</b></button><button type="button" data-only="flagged" aria-pressed="false"><i></i>Flagged <b data-n="flagged">–</b></button></div></div>
+  </div>
+  <section class="tail">
+    <h2>Five steps, one rattle</h2>
+    <div class="rattle" id="tail"><div id="tailLit"><img src="snake-tail.webp" width="2552" height="600" loading="lazy" alt="The snake's tail turns across the page and ends in a rattle of five segments, one for each step"><i id="segment"></i></div><button type="button" class="hot" tabindex="-1" aria-hidden="true" data-step="0"></button><button type="button" class="hot" tabindex="-1" aria-hidden="true" data-step="1"></button><button type="button" class="hot" tabindex="-1" aria-hidden="true" data-step="2"></button><button type="button" class="hot" tabindex="-1" aria-hidden="true" data-step="3"></button><button type="button" class="hot" tabindex="-1" aria-hidden="true" data-step="4"></button></div>
+    <div class="steps"><div class="set" role="group" aria-label="The five steps"><button type="button" class="step" data-step="0" aria-pressed="false"><span>1</span>Scan</button><button type="button" class="step" data-step="1" aria-pressed="false"><span>2</span>Precheck</button><button type="button" class="step" data-step="2" aria-pressed="false"><span>3</span>Queue</button><button type="button" class="step" data-step="3" aria-pressed="false"><span>4</span>Rattle</button><button type="button" class="step" data-step="4" aria-pressed="false"><span>5</span>Publish</button></div><p id="say" aria-live="polite"></p></div>
   </section>
+  <nav class="golinks" aria-label="More"><a href="#/project"><b>Check your own project</b><span>Paste a repository link and see which of its packages have been proved.</span></a><a href="#/holders"><b>Vote on what goes next</b><span>Holding 10,000 RFIVE gets you three votes a round. The top 20 packages go first that night.</span></a><a href="#/agents"><b>Ask from your AI agent</b><span>Connect over MCP, so your agent can look a package up before it adds it.</span></a></nav>
 </main>
 <section class="book" id="book" aria-label="Packages" hidden></section>
 
 <footer id="foot">
-  <span class="note">independent project, not affiliated with Anthropic · static scan only, repository code is never run</span>
+  <span class="note">Independent project, not affiliated with Anthropic. Scans are read-only, and repository code is never run.</span>
 </footer>
 
 <script src="snakes.js" defer></script>
@@ -94,5 +130,6 @@
 <script src="research.js" defer></script>
 <script src="map.js" defer></script>
 <script src="book.js" defer></script>
+<script src="home.js" defer></script>
 </body>
 </html>

@@ -349,6 +349,7 @@ file. The hash changes if the rules in `rattle_stage/prescan.py` change.
 | `server.py` | The scan loop, the live event stream and the small web API |
 | `scanner/` | Downloads, malware rules, license checks and the registry |
 | `scanner/book.py`, `asked.py` | The searchable table, and the line of checks that visitors asked for |
+| `scanner/skin.py`, `web/home.js` | The front page: one long snake whose scales are real packages, picked in the same mix of results as all of them |
 | `scanner/atlas.py`, `web/map.js` | The map: what it draws, and the page that draws it |
 | `scanner/holders.py`, `web/holders.js` | Holders' sign-in and votes |
 | `scanner/tried.txt` | Releases that have been through Rattle without a clear answer, which nobody can vote for |

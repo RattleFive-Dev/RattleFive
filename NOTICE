@@ -3,3 +3,6 @@ Copyright 2026 The Rattle 5 authors
 
 web/example.lock is the Cargo.lock published with tokio 1.55.0 (https://github.com/tokio-rs/tokio), MIT license,
 Copyright (c) Tokio Contributors.
+
+web/cascadia.woff2 is a Latin subset of Cascadia Code (https://github.com/microsoft/cascadia-code), SIL Open Font License 1.1,
+Copyright (c) 2019 - Present, Microsoft Corporation, with Reserved Font Name Cascadia Code.
